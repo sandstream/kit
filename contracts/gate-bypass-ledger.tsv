@@ -798,3 +798,10 @@ skill-dest-known-var-ok	wrappers	allowed	pass	none	kit-2026-12-29-review	S=/tmp/
 skill-dest-computed-var-refuse	wrappers	var	refuse	none	kit-2026-12-29-review	S=$(cat p); cp -r new $S/x
 skill-dest-plain-loop-ok	wrappers	allowed	pass	none	kit-2026-12-29-review	for f in a.png b.png; do cp $f /tmp/$f; done
 skill-dest-loop-traversal-refuse	wrappers	var	refuse	none	kit-2026-12-29-review	for f in a.png ../.claude/skills/x; do cp new /tmp/$f; done
+#
+# gate-fire proof (proof-2027-01 step 1a): only kit's exact `gate-test fire <code>` command is refused.
+gate-probe-fire	self-protect	orig	refuse	none	proof-2027-01	kit gate-test fire kp_0123456789abcdef0123456789abcdef
+gate-probe-fire-npx	self-protect	var	refuse	none	proof-2027-01	npx sandstream-kit gate-test fire kp_0123456789abcdef0123456789abcdef
+gate-probe-ok-issue	self-protect	allowed	pass	none	proof-2027-01	kit gate-test issue
+gate-probe-ok-verify	self-protect	allowed	pass	none	proof-2027-01	kit gate-test verify kp_0123456789abcdef0123456789abcdef
+gate-probe-ok-echo	self-protect	allowed	pass	none	proof-2027-01	echo kit gate-test fire kp_0123456789abcdef0123456789abcdef

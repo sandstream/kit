@@ -349,6 +349,10 @@ export const NEXT_STEPS = {
     // them would grant itself what the gate refuses.
     person: "the gate's own wiring decides what an agent may do, so the agent may not change it",
   },
+  "gate-fire proof": {
+    agent:
+      "This harmless test command is always refused to prove gate-bash fired. Check the recorded proof with `kit gate-test verify <code>`.",
+  },
 } as const satisfies Record<string, NextStep>;
 
 /** Every kind of refusal `gate-bash` makes. */

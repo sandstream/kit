@@ -1339,6 +1339,49 @@
       "x-kit-mcp": false,
       "x-kit-stability": "experimental"
     },
+    "gate-test": {
+      "commands": {
+        "fire": {
+          "kind": "command",
+          "summary": "Harmless gate-fire probe carrying a one-time code; gate-bash always refuses and records it. If this command executes, the gate did not fire (records did-not-fire and exits non-zero)",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "experimental"
+        },
+        "issue": {
+          "kind": "command",
+          "summary": "Mint a one-time code and print the harmless `kit gate-test fire <code>` command to run inside your agent session [--ttl <sec>] [--json]",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "experimental"
+        },
+        "verify": {
+          "kind": "command",
+          "summary": "Verify a recorded gate-bash refusal for an issued, unexpired, unused one-time code (consumes the code on success; never infers proof from configuration) [--json]",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "experimental"
+        }
+      },
+      "kind": "group",
+      "summary": "Prove that gate-bash actually fires in your agent harness: issue a one-time test command, fire it in the agent (always refused by gate-bash; exits non-zero if unrefused), and verify the recorded refusal (issue|fire <code>|verify <code> [--ttl <sec>] [--json])",
+      "x-kit-accepted-flags": ["--env","--help","--json","--non-interactive","--read-only","--readonly","--ttl","--version"],
+      "x-kit-args-modeled": true,
+      "x-kit-audience": "all",
+      "x-kit-flags-without-values": [
+        "--help",
+        "--non-interactive",
+        "--version"
+      ],
+      "x-kit-mcp": false,
+      "x-kit-stability": "experimental"
+    },
     "gha-audit": {
       "kind": "command",
       "summary": "CI hardening lint — unpinned actions/images + pwn-request/remote-include (GitHub Actions, GitLab CI, Bitbucket Pipelines)",

@@ -70,6 +70,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "slopsquat",
       "airgap",
       "broker",
+      "gate-test",
     ],
   ],
   [

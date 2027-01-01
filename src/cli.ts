@@ -102,6 +102,7 @@ import { cmdAuth } from "./commands/auth.js";
 import { cmdAudit } from "./commands/audit.js";
 import { cmdMcp } from "./commands/mcp.js";
 import { cmdHooks } from "./commands/hooks.js";
+import { cmdGateTest } from "./commands/gate-test.js";
 import { cmdPlugin } from "./plugins-cli.js";
 import { cmdTriage } from "./commands/triage.js";
 import { cmdTools } from "./commands/tools.js";
@@ -996,6 +997,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdGateMcp,
     stability: "experimental",
     help: "PreToolUse MCP gate: block (exit 2) an MCP tool call whose arguments hold a private key or a provider token, and forge tools that merge or approve a pull request",
+  },
+  "gate-test": {
+    handler: cmdGateTest,
+    stability: "experimental",
+    help: "Prove that gate-bash actually fires in your agent harness: issue a one-time test command, fire it in the agent (always refused by gate-bash; exits non-zero if unrefused), and verify the recorded refusal (issue|fire <code>|verify <code> [--ttl <sec>] [--json])",
   },
 };
 

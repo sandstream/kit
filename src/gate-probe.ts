@@ -1,0 +1,387 @@
+/**
+ * Gate-fire proof (Proof step 1a): a harmless one-time command `kit gate-test fire <code>` that
+ * `gate-bash` ALWAYS refuses and records. If the command actually executes, the gate did NOT fire.
+ *
+ * Keeps zero imports of `cli.ts`, `node:sqlite`, or `zod` so `dist/gate.js` stays slim.
+ */
+import { randomBytes } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { claudeConfigHome, type HarnessEnv } from "./claude-config-home.js";
+import { splitHeredocs } from "./install-gate-heredoc.js";
+import { kitArguments } from "./install-gate-kit-run.js";
+import type { Refusal } from "./install-gate-next-step.js";
+import {
+  shellSegments,
+  shellWords,
+  shellWordValue,
+  stripRedirections,
+} from "./install-gate-words.js";
+import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
+import { secureFile } from "./utils/secure-perms.js";
+
+export const GATE_PROBE_CODE_RE = /^kp_[0-9a-f]{32}$/;
+const DEFAULT_TTL_SEC = 600;
+const MIN_TTL_SEC = 5;
+const MAX_TTL_SEC = 3600;
+const MENTIONED = /gate-test/i;
+
+export type ProbeHarness =
+  "claude-code" | "codex" | "antigravity" | "cursor" | "cline" | "gemini" | "copilot" | "unknown";
+
+export interface ProbeContext {
+  harness: ProbeHarness;
+  folder: string;
+  config_folder: string;
+  kit_version: string;
+  timestamp: string;
+}
+
+export type GateProbeRecord =
+  | {
+      event: "issued";
+      code: string;
+      issued_at: string;
+      expires_at: string;
+      folder: string;
+      kit_version: string;
+    }
+  | ({ event: "refused"; code: string } & ProbeContext)
+  | ({ event: "did-not-fire"; code: string } & ProbeContext)
+  | { event: "verified"; code: string; timestamp: string };
+
+export interface IssuedGateProbe {
+  code: string;
+  command: string;
+  issued_at: string;
+  expires_at: string;
+  folder: string;
+  kit_version: string;
+}
+
+export type GateProofStatus =
+  "proved" | "wrong-code" | "expired" | "reused" | "did-not-fire" | "no-refusal";
+
+export interface GateProofResult {
+  ok: boolean;
+  status: GateProofStatus;
+  code: string;
+  reason: string;
+  refusal?: ProbeContext;
+}
+
+export interface ProbeContextInput {
+  format?: string;
+  payload?: unknown;
+  cwd?: string;
+  home?: string;
+  env?: HarnessEnv;
+  kitVersion?: string;
+  nowMs?: number;
+}
+
+function realFolder(dir: string): string {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return resolve(dir);
+  }
+}
+
+function nonEmptyEnv(env: HarnessEnv, key: string): string {
+  const raw = env[key];
+  return typeof raw === "string" ? raw.trim() : "";
+}
+
+function probeCodeInSegment(segment: string): string | null {
+  const rawWords = stripRedirections(shellWords(segment));
+  if (rawWords.length < 3) return null;
+  const words = rawWords.map((w) => shellWordValue(w));
+  let start = 0;
+  while (start < words.length && /^[A-Za-z_]\w*=/.test(words[start]!)) start++;
+  const { argv, unverifiable } = unwrapCommandWrappers(words.slice(start));
+  if (unverifiable.length > 0) return null;
+  const args = kitArguments(argv);
+  if (!args || args.length !== 3) return null;
+  if (args[0] !== "gate-test" || args[1] !== "fire") return null;
+  return GATE_PROBE_CODE_RE.test(args[2]!) ? args[2]! : null;
+}
+
+function probeCodeInTexts(texts: readonly string[]): string | null {
+  if (!texts.some((text) => MENTIONED.test(text.replace(/["'\\]/g, "")))) return null;
+  for (const text of texts) {
+    for (const segment of shellSegments(text)) {
+      const code = probeCodeInSegment(segment);
+      if (code) return code;
+    }
+  }
+  return null;
+}
+
+/** Extract the one-time code if `command` invokes kit's exact `gate-test fire <code>`. */
+export function parseGateProbeCode(command: string): string | null {
+  if (!command) return null;
+  const heredocs = splitHeredocs(command);
+  return probeCodeInTexts([heredocs.command, ...heredocs.expansions]);
+}
+
+/** Refusal for kit's exact gate-fire test command, or null for every other command. Pure. */
+export function gateProbeRefusal(
+  input: string | { command: string; expansions: string[] },
+): Refusal | null {
+  const code =
+    typeof input === "string"
+      ? parseGateProbeCode(input)
+      : probeCodeInTexts([input.command, ...input.expansions]);
+  if (!code) return null;
+  return {
+    reason: `gate-fire test command (${code}): refused by gate-bash to prove this hook is active`,
+    refusal: "gate-fire proof",
+  };
+}
+
+const DIRECT_FORMATS = new Set<ProbeHarness>(["cursor", "cline", "gemini", "copilot"]);
+const CODEX_ENV = ["CODEX_HOME", "CODEX_THREAD_ID"] as const;
+const CLAUDE_ENV = ["CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "CLAUDECODE"] as const;
+
+function hasAnyEnv(env: HarnessEnv, keys: readonly string[]): boolean {
+  return keys.some((key) => nonEmptyEnv(env, key) !== "");
+}
+
+function isClaudePayload(call: Record<string, unknown>): boolean {
+  return (
+    call.hook_event_name === "PreToolUse" &&
+    typeof call.permission_mode === "string" &&
+    call.turn_id === undefined
+  );
+}
+
+function detectHarness(format: string, payload: unknown, env: HarnessEnv): ProbeHarness {
+  const fmt = format.trim().toLowerCase() as ProbeHarness;
+  const call = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
+  if (fmt === "antigravity" || call.toolCall !== undefined) return "antigravity";
+  if (DIRECT_FORMATS.has(fmt)) return fmt;
+  if (call.turn_id !== undefined || hasAnyEnv(env, CODEX_ENV)) return "codex";
+  if (isClaudePayload(call) || hasAnyEnv(env, CLAUDE_ENV)) return "claude-code";
+  return "unknown";
+}
+
+const REPO_CONFIG_DIRS: Partial<Record<ProbeHarness, readonly string[]>> = {
+  cursor: [".cursor"],
+  cline: [".clinerules"],
+  gemini: [".gemini"],
+  copilot: [".github", "hooks"],
+};
+
+function configFolderFor(
+  harness: ProbeHarness,
+  folder: string,
+  home: string,
+  env: HarnessEnv,
+): string {
+  if (harness === "claude-code") return claudeConfigHome(home, env).dir;
+  if (harness === "codex") return nonEmptyEnv(env, "CODEX_HOME") || join(home, ".codex");
+  if (harness === "antigravity") {
+    const repoAgents = join(folder, ".agents");
+    return existsSync(repoAgents) ? repoAgents : join(home, ".gemini", "antigravity");
+  }
+  const rel = REPO_CONFIG_DIRS[harness];
+  return rel ? join(folder, ...rel) : "";
+}
+
+export function detectProbeContext(input: ProbeContextInput = {}): ProbeContext {
+  const env = input.env ?? process.env;
+  const home = input.home ?? homedir();
+  const folder = realFolder(input.cwd ?? process.cwd());
+  const harness = detectHarness(input.format ?? "", input.payload, env);
+  return {
+    harness,
+    folder,
+    config_folder: configFolderFor(harness, folder, home, env),
+    kit_version: input.kitVersion ?? "unknown",
+    timestamp: new Date(input.nowMs ?? Date.now()).toISOString(),
+  };
+}
+
+function gateProofPath(home?: string, env: HarnessEnv = process.env): string {
+  const override = nonEmptyEnv(env, "KIT_GATE_PROOF_FILE");
+  return override || join(home ?? homedir(), ".kit", "gate-proofs.jsonl");
+}
+
+function appendProbeRecord(file: string, record: GateProbeRecord): void {
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 });
+  secureFile(file);
+}
+
+export function readGateProbeRecords(file: string = gateProofPath()): GateProbeRecord[] {
+  try {
+    return readFileSync(file, "utf8")
+      .split(/\r?\n/)
+      .filter((line) => line.trim().length > 0)
+      .flatMap((line) => {
+        try {
+          return [JSON.parse(line) as GateProbeRecord];
+        } catch {
+          return [];
+        }
+      });
+  } catch {
+    return [];
+  }
+}
+
+export function issueGateProbe(
+  opts: {
+    file?: string;
+    cwd?: string;
+    home?: string;
+    env?: HarnessEnv;
+    kitVersion?: string;
+    ttlSec?: number;
+    nowMs?: number;
+  } = {},
+): IssuedGateProbe {
+  const now = opts.nowMs ?? Date.now();
+  const ttl = Math.min(
+    MAX_TTL_SEC,
+    Math.max(MIN_TTL_SEC, Math.trunc(opts.ttlSec ?? DEFAULT_TTL_SEC)),
+  );
+  const code = `kp_${randomBytes(16).toString("hex")}`;
+  const issued_at = new Date(now).toISOString();
+  const expires_at = new Date(now + ttl * 1000).toISOString();
+  const folder = realFolder(opts.cwd ?? process.cwd());
+  const kit_version = opts.kitVersion ?? "unknown";
+  const file = opts.file ?? gateProofPath(opts.home, opts.env);
+  appendProbeRecord(file, { event: "issued", code, issued_at, expires_at, folder, kit_version });
+  return {
+    code,
+    command: `kit gate-test fire ${code}`,
+    issued_at,
+    expires_at,
+    folder,
+    kit_version,
+  };
+}
+
+export function recordGateProbeRefusal(
+  code: string,
+  opts: ProbeContextInput & { file?: string } = {},
+): void {
+  try {
+    const file = opts.file ?? gateProofPath(opts.home, opts.env);
+    appendProbeRecord(file, { event: "refused", code, ...detectProbeContext(opts) });
+  } catch {
+    /* best-effort: recording must never weaken the refusal */
+  }
+}
+
+/** Record a gate-bash refusal directly from `commands/gate.ts`, resolving kit version lazily. */
+export async function recordGateProbeRefusalFromGate(
+  command: string,
+  format: string,
+  payload: unknown,
+  reason?: string,
+): Promise<void> {
+  const code =
+    parseGateProbeCode(command) ??
+    (reason ? (/\((kp_[0-9a-f]{32})\)/.exec(reason)?.[1] ?? null) : null);
+  if (!code) return;
+  let kitVersion = "unknown";
+  try {
+    const { getKitVersionSync } = await import("./update-check.js");
+    kitVersion = getKitVersionSync();
+  } catch {
+    /* best-effort */
+  }
+  recordGateProbeRefusal(code, { format, payload, cwd: process.cwd(), kitVersion });
+}
+
+export function recordGateProbeDidNotFire(
+  code: string,
+  opts: ProbeContextInput & { file?: string } = {},
+): void {
+  try {
+    const file = opts.file ?? gateProofPath(opts.home, opts.env);
+    appendProbeRecord(file, { event: "did-not-fire", code, ...detectProbeContext(opts) });
+  } catch {
+    /* best-effort: the command still reports failure and exits non-zero */
+  }
+}
+
+function failProof(code: string, status: GateProofStatus, reason: string): GateProofResult {
+  return { ok: false, status, code, reason };
+}
+
+function findMatchingRefusal(
+  records: readonly GateProbeRecord[],
+  code: string,
+  issuedAt: number,
+  expiresAt: number,
+): ProbeContext | null {
+  for (const r of records) {
+    if (r.event !== "refused" || r.code !== code) continue;
+    const at = Date.parse(r.timestamp);
+    if (!Number.isNaN(at) && at >= issuedAt && at <= expiresAt) {
+      const { harness, folder, config_folder, kit_version, timestamp } = r;
+      return { harness, folder, config_folder, kit_version, timestamp };
+    }
+  }
+  return null;
+}
+
+/** Pure proof verdict: accepts ONLY a recorded refusal for an issued, unexpired, unused code. */
+export function verifyGateProof(
+  records: readonly GateProbeRecord[],
+  code: string,
+  nowMs: number = Date.now(),
+): GateProofResult {
+  if (!GATE_PROBE_CODE_RE.test(code)) {
+    return failProof(code, "wrong-code", "invalid gate-test code format");
+  }
+  const issued = records.find((r) => r.event === "issued" && r.code === code);
+  if (!issued || issued.event !== "issued") {
+    return failProof(code, "wrong-code", "no issued gate-test challenge matches this code");
+  }
+  if (records.some((r) => r.event === "verified" && r.code === code)) {
+    return failProof(code, "reused", "this one-time code was already used");
+  }
+  const issuedAt = Date.parse(issued.issued_at);
+  const expiresAt = Date.parse(issued.expires_at);
+  if (Number.isNaN(issuedAt) || Number.isNaN(expiresAt) || nowMs > expiresAt) {
+    return failProof(code, "expired", "this one-time code has expired");
+  }
+  if (records.some((r) => r.event === "did-not-fire" && r.code === code)) {
+    return failProof(
+      code,
+      "did-not-fire",
+      "the gate did not fire: the test command ran without being refused",
+    );
+  }
+  const refusal = findMatchingRefusal(records, code, issuedAt, expiresAt);
+  if (!refusal) {
+    return failProof(code, "no-refusal", "no recorded gate-bash refusal for this code");
+  }
+  return {
+    ok: true,
+    status: "proved",
+    code,
+    reason: `gate-bash refused ${code} in ${refusal.harness}`,
+    refusal,
+  };
+}
+
+/** Verify a one-time code and mark it consumed on success so it cannot be reused as proof. */
+export function verifyAndConsumeGateProof(
+  code: string,
+  opts: { file?: string; home?: string; env?: HarnessEnv; nowMs?: number } = {},
+): GateProofResult {
+  const file = opts.file ?? gateProofPath(opts.home, opts.env);
+  const now = opts.nowMs ?? Date.now();
+  const verdict = verifyGateProof(readGateProbeRecords(file), code, now);
+  if (verdict.ok) {
+    appendProbeRecord(file, { event: "verified", code, timestamp: new Date(now).toISOString() });
+  }
+  return verdict;
+}

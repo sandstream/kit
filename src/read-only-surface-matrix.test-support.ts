@@ -59,6 +59,15 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
   mutation("rig plant", "rig-write", "rig", "plant", "--from-fix", "abc1234", "--split", "tune"),
   mutation("escalate", "escalate", "escalate"),
   mutation("fix", "fix", "fix"),
+  mutation("gate-test default issue", "gate-test", "gate-test"),
+  mutation("gate-test issue", "gate-test", "gate-test", "issue"),
+  mutation(
+    "gate-test verify",
+    "gate-test",
+    "gate-test",
+    "verify",
+    "kp_0123456789abcdef0123456789abcdef",
+  ),
   mutation("guard install", "guard-install", "guard", "install"),
   mutation("guard uninstall", "guard-uninstall", "guard", "uninstall"),
   mutation("heal", "heal", "heal"),
@@ -304,6 +313,7 @@ export const PURE_READ_COMMANDS = [
 export const READ_INVOCATIONS: readonly string[][] = [
   ["review"],
   ["review", "--json"],
+  ["gate-test", "fire", "kp_0123456789abcdef0123456789abcdef"],
   ["waiting"],
   ["waiting", "--all"],
   ["review", "verify-receipt"],

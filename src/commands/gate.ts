@@ -12,15 +12,7 @@ import { writeSync } from "node:fs";
 import type { BashGateVerdict } from "../install-gate.js";
 import { withNextStep, type RefusalClass } from "../install-gate-next-step.js";
 
-/**
- * `kit gate-bash` — PreToolUse install-gate handler. Reads a coding agent's
- * pending-tool-call JSON on stdin ({ tool_name, tool_input: { command } }), and
- * if it is a Bash command that adds an un-triaged package, BLOCKS it by exiting 2
- * (the deny signal for Claude Code / Codex / Amazon Q PreToolUse hooks; exit 1
- * would be a non-blocking error). Allow → exit 0. This is what makes
- * "installs nothing untriaged" hold even in agent auto-mode. Wire it with
- * `kit agent-config --install-gate`. Pure decision lives in install-gate.ts.
- */
+/** PreToolUse install-gate (`kit gate-bash`): reads tool-call JSON on stdin; exit 2 blocks, 0 allows. */
 export async function cmdGateBash(): Promise<boolean> {
   let raw: string;
   try {
@@ -551,7 +543,12 @@ function gateFormat(): string {
 async function denyCommand(
   { reason, refusal }: Extract<BashGateVerdict, { block: true }>,
   payload: unknown,
+  command?: string,
 ): Promise<true> {
+  if (refusal === "gate-fire proof" && command) {
+    const { recordGateProbeRefusalFromGate } = await import("../gate-probe.js");
+    await recordGateProbeRefusalFromGate(command, gateFormat(), payload, reason);
+  }
   await auditGateDeny("gate-bash", reason, payload);
   if (stdoutDeny(`kit install-gate: ${withNextStep(reason, refusal, ". ")}`)) return true;
   writeSync(2, `kit install-gate: BLOCKED: ${withNextStep(reason, refusal, "\n")}\n`);
@@ -576,16 +573,14 @@ async function gateEachCommand(
   const notices: string[] = [];
   const previews: string[] = []; // asked about below, once nothing else refuses
   const checked: Awaited<ReturnType<typeof decideBashGate>>["checked"] = [];
-  // Each command alone, then the list as one script: a `cd` or an `export` in one command
-  // changes what the next one does, and only the script form keeps that context.
+  // Each command alone, then the list as one script so `cd`/`export` context carries across.
   const script = commands.length > 1 ? [commands.join("\n")] : [];
   for (const [i, command] of [...commands, ...script].entries()) {
-    // kit's trail and the gate's wiring, also inside `bash -c '…'`, `eval '…'` and `$(…)`.
     const self = selfProtectCommandRefusal(command, process.cwd(), homedir());
     if (self && (await refuseTrail("gate-bash", self.reason, payload, self.refusal))) return true;
     const read = () => decideBashGate(command, undefined, process.cwd(), untriaged);
     const { result: verdict, previews: found } = await notingPreviews(read);
-    if (verdict.block) return denyCommand(verdict, payload);
+    if (verdict.block) return denyCommand(verdict, payload, command);
     previews.push(...found);
     if (i >= commands.length) break; // the script repeats the notes of its commands
     checked.push(...verdict.checked);

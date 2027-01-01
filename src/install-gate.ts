@@ -61,6 +61,7 @@ import { policyRefusal } from "./install-gate-irreversible.js";
 import { caTrustRefusal } from "./ca-trust-store.js";
 import { envSwitchRefusal } from "./install-gate-env-switch.js";
 import { kitSignRefusal } from "./install-gate-kit-sign.js";
+import { gateProbeRefusal } from "./gate-probe.js";
 import { tamperRefusal } from "./install-gate-tamper.js";
 import { persistenceRefusal } from "./install-gate-persistence.js";
 import { remoteAccessRefusal } from "./install-gate-remote-access.js";
@@ -1248,7 +1249,8 @@ async function policyOf(
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
     orcaApprovalRefusal(heredocs) ??
     leavingRefusal(command, heredocs) ??
-    (await remotePinRefusal(heredocs, cwd))
+    (await remotePinRefusal(heredocs, cwd)) ??
+    gateProbeRefusal(heredocs)
   );
 }
 

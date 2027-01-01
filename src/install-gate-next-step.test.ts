@@ -78,6 +78,7 @@ const PROBES: Record<RefusalClass, Probe> = {
   "moves value": { command: "solana transfer 11111111111111111111111111111111 1" },
   "changes a secret": { command: "gh secret set TOKEN --body x" },
   "changes a configuration variable": { command: "gh variable set NAME --body x" },
+  "gate-fire proof": { command: "kit gate-test fire kp_00000000000000000000000000000000" },
   "runs or switches a workflow": { command: "gh workflow run ci.yml" },
   "changes who can access or change the repository": {
     command: "gh repo edit --visibility public",
