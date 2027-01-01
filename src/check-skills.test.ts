@@ -62,4 +62,27 @@ describe("checkSkills", () => {
     const results = await checkSkills({});
     assert.deepEqual(results, []);
   });
+
+  it("discovers skills installed in ~/.claude/skills and ~/.agents/skills", async () => {
+    const { mkdirSync, mkdtempSync, writeFileSync } = await import("node:fs");
+    const { tmpdir } = await import("node:os");
+    const { join } = await import("node:path");
+    const { rmTemp } = await import("./temp-cleanup.test-support.js");
+    const home = mkdtempSync(join(tmpdir(), "kit-check-skills-"));
+    try {
+      mkdirSync(join(home, ".claude", "skills", "claude-only"), { recursive: true });
+      writeFileSync(join(home, ".claude", "skills", "claude-only", "SKILL.md"), "# s\n");
+      mkdirSync(join(home, ".agents", "skills", "agy-only"), { recursive: true });
+      writeFileSync(join(home, ".agents", "skills", "agy-only", "SKILL.md"), "# s\n");
+      const results = await checkSkills(
+        { required: { "claude-only": "*", "agy-only": "*", missing: "*" } },
+        { home, env: {} },
+      );
+      assert.equal(results.find((r) => r.name === "claude-only")?.installed, true);
+      assert.equal(results.find((r) => r.name === "agy-only")?.installed, true);
+      assert.equal(results.find((r) => r.name === "missing")?.installed, false);
+    } finally {
+      rmTemp(home);
+    }
+  });
 });
