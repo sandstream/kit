@@ -102,4 +102,13 @@ describe("resolveToolBin with mise shims on PATH", () => {
     );
     assert.equal(await resolveToolBin("trivy", deps), null);
   });
+
+  it("finds a tool on a loaded computer where each lookup takes 12 seconds", async () => {
+    const tookMs = 12_000;
+    const deps = fake({ "which scc": res("/usr/bin/scc") }, { PATH: "/usr/bin" });
+    const answer = deps.exec;
+    deps.exec = async (cmd, args, opts) =>
+      (opts?.timeout ?? Infinity) < tookMs ? res("", false) : answer(cmd, args, opts);
+    assert.equal(await resolveToolBin("scc", deps), "/usr/bin/scc");
+  });
 });

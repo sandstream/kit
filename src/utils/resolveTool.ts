@@ -40,8 +40,15 @@ async function startsUnderShims(bin: string, deps: ResolveDeps): Promise<boolean
   return !/is not a valid shim/i.test(probe.stderr);
 }
 
+/**
+ * A lookup that runs out of time reads as "not installed", so the limit only ends a lookup that
+ * hangs. It was 8 s for mise and 5 s for `where`. A loaded Windows runner needs more: a scanner
+ * that was there was reported as missing, and the gate said that a check had not run.
+ */
+const LOOKUP_LIMIT_MS = 30_000;
+
 async function firstLine(deps: ResolveDeps, cmd: string, args: string[]) {
-  const r = await deps.exec(cmd, args, { timeout: cmd === "mise" ? 8_000 : 5_000 });
+  const r = await deps.exec(cmd, args, { timeout: LOOKUP_LIMIT_MS });
   return r.ok ? r.stdout.trim().split("\n")[0]?.trim() || null : null;
 }
 

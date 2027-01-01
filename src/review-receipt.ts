@@ -4,6 +4,7 @@ import { ed25519Fingerprint, expectedKeyToFingerprint } from "./check-attestatio
 import { identityId, loadOrCreateIdentity, signWithIdentity, verifySignature } from "./identity.js";
 import type { ProtectedClass } from "./review-protected-paths.js";
 import type { NotCheckedItem } from "./review-receipt-not-checked.js";
+import { hideHomePaths } from "./utils/home-paths.js";
 
 export interface ReviewReceiptInput {
   repo: string;
@@ -128,6 +129,15 @@ function receiptEvidenceIssues(input: ReviewReceiptInput): string[] {
   return evidenceIssues;
 }
 
+/** The receipt is shared, and a tool's own message can name the home folder it ran in. */
+function withoutHomePaths(item: NotCheckedItem): NotCheckedItem {
+  return {
+    ...item,
+    subject: hideHomePaths(item.subject),
+    detail: hideHomePaths(item.detail),
+  };
+}
+
 export function buildReviewReceipt(input: ReviewReceiptInput): ReviewReceipt {
   validateReceiptInput(input);
   const runId = input.runId ?? randomBytes(16).toString("hex");
@@ -150,7 +160,7 @@ export function buildReviewReceipt(input: ReviewReceiptInput): ReviewReceipt {
       output_sha256: sha256(
         JSON.stringify({ stdout: input.gate.stdout, stderr: input.gate.stderr }),
       ),
-      failures: [...(input.gate.failures ?? [])],
+      failures: (input.gate.failures ?? []).map((text) => hideHomePaths(text)),
     },
     checks: input.checks.map((check) => ({ ...check })),
     review_threads: input.threads.map((thread) => ({
@@ -171,7 +181,7 @@ export function buildReviewReceipt(input: ReviewReceiptInput): ReviewReceipt {
     })),
     evidence_issues: receiptEvidenceIssues(input),
     ...(input.notChecked !== undefined
-      ? { not_checked: input.notChecked.map((item) => ({ ...item })) }
+      ? { not_checked: input.notChecked.map(withoutHomePaths) }
       : {}),
   };
 }

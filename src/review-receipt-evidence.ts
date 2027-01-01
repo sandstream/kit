@@ -11,11 +11,8 @@ import { parseGitHubPrView, parseGitHubReviewThreads } from "./review-receipt-gi
 import { cleanReviewWorktree } from "./review-receipt-worktree.js";
 import { assertReviewReadStamp, reviewReadStamp } from "./review-receipt-transaction.js";
 import { readGateProbeRecords } from "./gate-probe.js";
-import {
-  buildNotCheckedList,
-  detectExpectedPlatforms,
-  type LocalCheckFact,
-} from "./review-receipt-not-checked.js";
+import { buildNotCheckedList, type LocalCheckFact } from "./review-receipt-not-checked.js";
+import { readCiJobs } from "./review-receipt-platforms.js";
 import { getKitVersionSync } from "./update-check.js";
 import {
   buildReviewReceipt,
@@ -116,7 +113,7 @@ function collectNotCheckedForReceipt(
     checks: pr.checks,
     localChecks,
     localPlatform: process.platform,
-    expectedPlatforms: detectExpectedPlatforms(root),
+    ciJobs: readCiJobs(root),
     gateProofs: readGateProbeRecords(),
     folder: root,
     kitVersion: getKitVersionSync(),

@@ -20,6 +20,8 @@ export const SV_RECEIPT_PAGE_COPY: ReceiptPageCopy = {
   notCheckedHeading: "Vad som INTE kontrollerades",
   notCheckedMissing:
     "Det här kvittot saknar uppgifter om vad som inte kontrollerades (skapat av en äldre version av kit).",
+  interrupted: "Granskningen avbröts. Resultatet är inte fullständigt.",
+  gateOnly: "Bara kits egen kontroll kördes. Pull requesten granskades inte.",
   notCheckedNone: "Inga luckor registrerades i de fem faktakontrollerna.",
   gapLabel: "Kontrollerades inte",
   unobservableLabel: "Kunde inte avläsas",
