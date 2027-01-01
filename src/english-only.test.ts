@@ -18,7 +18,7 @@ import { dirname, resolve, join, relative } from "node:path";
  * `Svara med:` entirely — that one has no diacritic. So this scans for Swedish FUNCTION WORDS as
  * whole words as well, which is what makes a sentence Swedish regardless of its letters.
  *
- * WHAT IS DELIBERATELY ALLOWED. Three things are not violations and each is named individually
+ * WHAT IS DELIBERATELY ALLOWED. Four things are not violations and each is named individually
  * below with a reason, never waved through by pattern:
  *
  *   1. A person's name. `Sandström` is spelled the way its owner spells it.
@@ -26,6 +26,8 @@ import { dirname, resolve, join, relative } from "node:path";
  *      USER wrote is kit understanding Swedish, which is the opposite of kit speaking it. Deleting
  *      those would remove a capability from exactly the users this repo has.
  *   3. Non-ASCII TEST FIXTURES. `ÅÖÄ` exists to prove case folding works on it.
+ *   4. Isolated opt-in localized end-user report dictionaries (`--lang sv`), kept in a dedicated
+ *      locale file rather than mixed into kit's English CLI surface.
  *
  * `CHANGELOG.md` is out of scope: it records what shipped, including the Swedish that shipped, and
  * rewriting history to satisfy a linter would be a lie about the past.
@@ -128,12 +130,12 @@ const ALLOWED: { file: string; snippet: string; why: string }[] = [
 ];
 
 /**
- * This file is the one exemption, and it cannot be otherwise: a list of forbidden Swedish words
- * contains Swedish words, so scanning it would fail on its own definition. Exactly one path is
- * exempt and the test below asserts that, so the exemption cannot quietly widen into a hiding
- * place.
+ * Exact file exemptions: this file (which holds the forbidden word list itself) and isolated
+ * opt-in localized end-user report dictionaries (approved by the owner for `kit review receipt-page --lang sv`).
+ * The test below pins this exact list so it cannot quietly widen into a hiding place.
  */
 const SELF = "src/english-only.test.ts";
+const EXEMPT_FILES = new Set([SELF, "src/review-receipt-page-sv.ts"]);
 
 function scanTargets(): string[] {
   const out: string[] = [];
@@ -148,7 +150,7 @@ function scanTargets(): string[] {
   };
   for (const d of SCAN_DIRS) walk(join(REPO_ROOT, d));
   for (const f of SCAN_FILES) out.push(join(REPO_ROOT, f));
-  return out.filter((f) => relative(REPO_ROOT, f).split("\\").join("/") !== SELF);
+  return out.filter((f) => !EXEMPT_FILES.has(relative(REPO_ROOT, f).split("\\").join("/")));
 }
 
 /** Strip the allowances that apply to this file, so what remains is unexplained Swedish. */
@@ -201,9 +203,12 @@ describe("kit's own surface is English", () => {
     assert.deepEqual(offenders, [], `Swedish words found:\n${offenders.join("\n")}`);
   });
 
-  it("exempts exactly one file, itself", () => {
+  it("exempts only itself and approved isolated locale dictionaries", () => {
     const all = scanTargets().map((f) => relative(REPO_ROOT, f).split("\\").join("/"));
-    assert.ok(!all.includes(SELF), "the scan must skip this file");
+    for (const exempt of EXEMPT_FILES) {
+      assert.ok(!all.includes(exempt), `the scan must skip ${exempt}`);
+    }
+    assert.deepEqual([...EXEMPT_FILES].sort(), [SELF, "src/review-receipt-page-sv.ts"]);
     assert.ok(
       readFileSync(join(REPO_ROOT, SELF), "utf8").includes("SWEDISH_WORDS"),
       "the exempt file must be the word list itself, not some other file",

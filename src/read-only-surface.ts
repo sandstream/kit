@@ -214,6 +214,12 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
     anyFlags: ["--pin"],
     operation: "review-verify-receipt-pin",
   },
+  {
+    command: "review",
+    subcommand: "receipt-page",
+    anyFlags: ["--out"],
+    operation: "review-receipt-page-out",
+  },
   { command: "review", subcommand: "recover-receipt", operation: "review-recover-receipt" },
   {
     command: "review",

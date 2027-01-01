@@ -3,6 +3,7 @@ import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual }
 import { ed25519Fingerprint, expectedKeyToFingerprint } from "./check-attestation.js";
 import { identityId, loadOrCreateIdentity, signWithIdentity, verifySignature } from "./identity.js";
 import type { ProtectedClass } from "./review-protected-paths.js";
+import type { NotCheckedItem } from "./review-receipt-not-checked.js";
 
 export interface ReviewReceiptInput {
   repo: string;
@@ -28,6 +29,7 @@ export interface ReviewReceiptInput {
   }[];
   changedPaths: string[];
   protectedPaths: { path: string; classes: ProtectedClass[] }[];
+  notChecked?: NotCheckedItem[];
 }
 
 export interface ReviewReceipt {
@@ -59,6 +61,8 @@ export interface ReviewReceipt {
   changed_paths: string[];
   protected_paths: { path: string; classes: ProtectedClass[] }[];
   evidence_issues: string[];
+  /** Fact-based list of what was not checked (or could not be observed). Included in signature. */
+  not_checked?: NotCheckedItem[];
 }
 
 export type ReviewReceiptSigAlg = "hmac-sha256" | "ed25519";
@@ -166,6 +170,9 @@ export function buildReviewReceipt(input: ReviewReceiptInput): ReviewReceipt {
       classes: [...entry.classes],
     })),
     evidence_issues: receiptEvidenceIssues(input),
+    ...(input.notChecked !== undefined
+      ? { not_checked: input.notChecked.map((item) => ({ ...item })) }
+      : {}),
   };
 }
 

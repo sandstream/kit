@@ -1,4 +1,5 @@
 /** Parse GitHub PR evidence without accepting a truncated result as complete. */
+import type { PrReviewFact } from "./review-receipt-not-checked.js";
 import type { ReviewReceiptInput } from "./review-receipt.js";
 
 type RecordValue = Record<string, unknown>;
@@ -24,6 +25,56 @@ export interface GitHubPrEvidence {
   head: string;
   changedPaths: string[];
   checks: ReviewReceiptInput["checks"];
+  reviews?: PrReviewFact[];
+  author?: string | null;
+}
+
+function parseOptionalAuthorLogin(raw: unknown): string | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const login = (raw as RecordValue).login;
+  return typeof login === "string" ? login : undefined;
+}
+
+function parseOneReview(raw: unknown): PrReviewFact | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const rec = raw as RecordValue;
+  const state = typeof rec.state === "string" ? rec.state : "";
+  if (!state) return null;
+  const authorObj =
+    typeof rec.author === "object" && rec.author !== null ? (rec.author as RecordValue) : null;
+  const isBot = authorObj?.is_bot === true || authorObj?.__typename === "Bot";
+  return {
+    author: typeof authorObj?.login === "string" ? authorObj.login : "",
+    state,
+    ...(isBot ? { isBot: true } : {}),
+  };
+}
+
+function parseOptionalReviews(raw: unknown): PrReviewFact[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.map(parseOneReview).filter((item): item is PrReviewFact => item !== null);
+}
+
+function parseCiCheck(raw: unknown): ReviewReceiptInput["checks"][number] {
+  const check = record(raw, "CI check");
+  if (check.__typename === "CheckRun") {
+    return {
+      name: string(check.name, "check name"),
+      status: string(check.status, "check status"),
+      conclusion: check.conclusion === null ? "" : string(check.conclusion, "check conclusion"),
+      url: check.detailsUrl === null ? "" : string(check.detailsUrl, "check URL"),
+    };
+  }
+  if (check.__typename === "StatusContext") {
+    const state = string(check.state, "status context state");
+    return {
+      name: string(check.context, "status context name"),
+      status: state,
+      conclusion: state,
+      url: check.targetUrl === null ? "" : string(check.targetUrl, "status context URL"),
+    };
+  }
+  throw new Error("unknown CI check type");
 }
 
 export function parseGitHubPrView(json: string): GitHubPrEvidence {
@@ -41,28 +92,17 @@ export function parseGitHubPrView(json: string): GitHubPrEvidence {
   const changedPaths = files.map((file) => string(record(file, "PR file").path, "PR path"));
   const rollup = view.statusCheckRollup;
   if (rollup !== null && !Array.isArray(rollup)) throw new Error("invalid CI check list");
-  const checks: ReviewReceiptInput["checks"] = (rollup ?? []).map((raw: unknown) => {
-    const check = record(raw, "CI check");
-    if (check.__typename === "CheckRun") {
-      return {
-        name: string(check.name, "check name"),
-        status: string(check.status, "check status"),
-        conclusion: check.conclusion === null ? "" : string(check.conclusion, "check conclusion"),
-        url: check.detailsUrl === null ? "" : string(check.detailsUrl, "check URL"),
-      };
-    }
-    if (check.__typename === "StatusContext") {
-      const state = string(check.state, "status context state");
-      return {
-        name: string(check.context, "status context name"),
-        status: state,
-        conclusion: state,
-        url: check.targetUrl === null ? "" : string(check.targetUrl, "status context URL"),
-      };
-    }
-    throw new Error("unknown CI check type");
-  });
-  return { number: number as number, head, changedPaths, checks };
+  const checks = (rollup ?? []).map(parseCiCheck);
+  const reviews = parseOptionalReviews(view.reviews);
+  const author = parseOptionalAuthorLogin(view.author);
+  return {
+    number: number as number,
+    head,
+    changedPaths,
+    checks,
+    ...(reviews !== undefined ? { reviews } : {}),
+    ...(author !== undefined ? { author } : {}),
+  };
 }
 
 export function parseGitHubReviewThreads(json: string): ReviewReceiptInput["threads"] {

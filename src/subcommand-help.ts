@@ -20,6 +20,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Group external reviews for HEAD by file, line and pattern. Use kit review compare [--json] < reports.jsonl. Reports are unverified. See docs/review-compare.md",
   "review gate":
     "Read-only, deterministic verdict on one pull request: kit review gate --pr <n> [--repo owner/name] [--json]. Prints approve (exit 0), owner (3: protected path, wide module or over 1500 lines), hold (4: failed checks or red main), pending (5) or incomplete (6: a read failed; never approves), with the reasons and the exact head SHA; appends one audit row. Reads GitHub, not the agent, so it is harness-neutral. Never posts. Token: GITHUB_TOKEN or GH_TOKEN, none for public repos",
+  "review receipt-page":
+    "Render one readable PR receipt page in Swedish or English highlighting what was NOT checked: kit review receipt-page [path] [--lang sv|en] [--format md|html] [--out <file>] [--key <pem|fp|file>]",
   "check verify-attestation": "Verify a signed .kit-check-attestation.json receipt",
   "gate-test issue":
     "Mint a one-time code and print the harmless `kit gate-test fire <code>` command to run inside your agent session [--ttl <sec>] [--json]",

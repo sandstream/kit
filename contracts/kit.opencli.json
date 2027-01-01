@@ -2685,6 +2685,15 @@
           "x-kit-flags-inherited": true,
           "x-kit-mcp": false,
           "x-kit-stability": "stable"
+        },
+        "receipt-page": {
+          "kind": "command",
+          "summary": "Render one readable PR receipt page in Swedish or English highlighting what was NOT checked: kit review receipt-page [path] [--lang sv|en] [--format md|html] [--out <file>] [--key <pem|fp|file>]",
+          "x-kit-args-modeled": true,
+          "x-kit-audience": "all",
+          "x-kit-flags-inherited": true,
+          "x-kit-mcp": false,
+          "x-kit-stability": "stable"
         }
       },
       "kind": "group",
@@ -2698,14 +2707,17 @@
         "--enforce-tests",
         "--env",
         "--fail-on-warning",
+        "--format",
         "--help",
         "--interruption-review",
         "--json",
         "--key",
+        "--lang",
         "--lenient",
         "--no-auto-install",
         "--non-interactive",
         "--offline",
+        "--out",
         "--pin",
         "--pr",
         "--pr-blockers",

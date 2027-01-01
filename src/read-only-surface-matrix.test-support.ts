@@ -158,6 +158,15 @@ export const MUTATING_COMMANDS: readonly CommandCase[] = [
     "--pin",
   ),
   mutation(
+    "review receipt-page --out",
+    "review-receipt-page-out",
+    "review",
+    "receipt-page",
+    ".kit-review-receipt.json",
+    "--out",
+    "receipt.html",
+  ),
+  mutation(
     "review recover-receipt",
     "review-recover-receipt",
     "review",
@@ -317,6 +326,7 @@ export const READ_INVOCATIONS: readonly string[][] = [
   ["waiting"],
   ["waiting", "--all"],
   ["review", "verify-receipt"],
+  ["review", "receipt-page"],
   ["add", "--list"],
   ["adr"],
   ["adr", "check"],
