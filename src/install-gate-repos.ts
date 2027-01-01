@@ -366,18 +366,21 @@ function copilotDroidPluginInstall(tokens: readonly string[], probe: InstallProb
   const marketplace = MARKETPLACE_WORDS.has(rest[0]) && rest[1] === "add";
   if (!marketplace && rest[0] !== "install" && rest[0] !== "add") return true;
   const source = marketplaceSource(rest.slice(marketplace ? 2 : 1), COPILOT_DROID_VALUE_FLAGS);
-  if (source !== undefined) {
-    if (localRepoSource(source)) return true; // the user's own code on disk
-    if (!marketplace && PLUGIN_AT_MARKETPLACE.test(source)) return true;
+  if (source === undefined) {
+    probe.isInstall = true;
+    probe.unverifiable.push(`${agent}-plugin:<none>`);
+    return true;
   }
-  probe.isInstall = true;
-  const repo = source === undefined ? null : githubOnly(withoutPin(source));
-  if (repo) probe.refs.push(`github:${repo}`);
-  else {
-    const shown = source === undefined ? "<none>" : rejectedSourceDisplay(source);
-    probe.unverifiable.push(`${agent}-plugin:${shown}`);
-  }
+  const addedEarlier = !marketplace && PLUGIN_AT_MARKETPLACE.test(source);
+  if (!addedEarlier && !localRepoSource(source)) triagePluginSource(agent, source, probe);
   return true;
+}
+
+function triagePluginSource(agent: string, source: string, probe: InstallProbe): void {
+  probe.isInstall = true;
+  const repo = githubOnly(withoutPin(source));
+  if (repo) probe.refs.push(`github:${repo}`);
+  else probe.unverifiable.push(`${agent}-plugin:${rejectedSourceDisplay(source)}`);
 }
 
 const COPILOT_DROID_VALUE_FLAGS = new Set(["--config-dir", "--scope"]);
