@@ -224,6 +224,7 @@
     "gate-test",
     "gate-test fire",
     "gate-test issue",
+    "gate-test status",
     "gate-test verify",
     "gha-audit",
     "governance",

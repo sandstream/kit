@@ -145,6 +145,9 @@ describe("kit gate-test without a firing hook", () => {
           (r) => r.event === "did-not-fire" && r.code === issued.code,
         ),
       );
+      const st = runCli(["gate-test", "status", "--json", "--read-only"], repo, env);
+      assert.equal(st.status, 0, st.stderr);
+      assert.ok(JSON.parse(st.stdout).entries.some((e: { works: boolean }) => e.works === false));
     } finally {
       rmTemp(dir);
     }

@@ -5,13 +5,17 @@
  *   kit gate-test fire <code>                     Harmless probe: gate-bash ALWAYS refuses it; if
  *                                                 this executes, the gate did NOT fire (exits 1).
  *   kit gate-test verify <code> [--json]          Check recorded refusal for an unexpired code.
+ *   kit gate-test status [--json]                 Overview per agent & program (fresh vs stale).
  */
 import {
+  defaultGateProofPath,
   GATE_PROBE_CODE_RE,
   issueGateProbe,
+  readGateProbeRecords,
   recordGateProbeDidNotFire,
   verifyAndConsumeGateProof,
 } from "../gate-probe.js";
+import { buildGateProofOverview, formatGateProofOverview } from "../gate-probe-status.js";
 import { isReadOnlyMode } from "../read-only-mode.js";
 import { getKitVersionSync } from "../update-check.js";
 import { flagValue, hasFlag } from "../utils/flags.js";
@@ -68,12 +72,24 @@ function runVerify(code: string | undefined, json: boolean): boolean {
   return result.ok;
 }
 
+function runStatus(json: boolean): boolean {
+  const overview = buildGateProofOverview(readGateProbeRecords(defaultGateProofPath()), {
+    cwd: process.cwd(),
+    currentKitVersion: getKitVersionSync(),
+  });
+  console.log(json ? JSON.stringify(overview, null, 2) : formatGateProofOverview(overview));
+  return true;
+}
+
 export async function cmdGateTest(): Promise<boolean> {
   const sub = process.argv[3];
   const json = hasFlag(process.argv, "--json");
   if (!sub || sub.startsWith("-") || sub === "issue") return runIssue(json);
   if (sub === "fire") return runFire(process.argv[4]);
   if (sub === "verify") return runVerify(process.argv[4], json);
-  console.error(`Unknown gate-test subcommand: ${sub} (use issue, fire <code>, or verify <code>)`);
+  if (sub === "status") return runStatus(json);
+  console.error(
+    `Unknown gate-test subcommand: ${sub} (use issue, fire <code>, verify <code>, or status)`,
+  );
   return false;
 }

@@ -27,6 +27,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Harmless gate-fire probe carrying a one-time code; gate-bash always refuses and records it. If this command executes, the gate did not fire (records did-not-fire and exits non-zero)",
   "gate-test verify":
     "Verify a recorded gate-bash refusal for an issued, unexpired, unused one-time code (consumes the code on success; never infers proof from configuration) [--json]",
+  "gate-test status":
+    "Show per-agent and per-program gate-fire proof overview with staleness (kit version, hook file, settings folder, 7-day age); never reports works without a recorded refusal [--json]",
   "check verify-vercel-token": "Verify an environment-provided Vercel token",
   "check compare":
     "Diff two `kit check --json` runs — what changed, with lost coverage ranked above a regression",
