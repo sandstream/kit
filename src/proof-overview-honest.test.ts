@@ -172,8 +172,7 @@ describe("company overview: files others can write", () => {
       const project = "p\u001b[2K\r\n  ✓ ok  mac · o/r";
       writeFileSync(join(bad, "x.json"), JSON.stringify({ machine: "m", project }));
       const text = formatCompanyProofOverview(readCompanyProofOverview(c.dir, { nowMs: T0 }));
-      // eslint-disable-next-line no-control-regex
-      assert.doesNotMatch(text, /[\u001b\r]/);
+      assert.ok(!text.includes("\u001b") && !text.includes("\r"));
       assert.equal(text.split("\n").filter((l) => l.startsWith("  ✓ ok")).length, 0);
     }));
 
