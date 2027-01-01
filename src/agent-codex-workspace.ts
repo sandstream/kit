@@ -21,7 +21,7 @@
  * shown (it can be a key); a root is shown as written.
  */
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { SecurityCheckResult } from "./security-types.js";
 import { codexLayers, type CodexLayer } from "./agent-codex-approvals.js";
 import { codexHome } from "./agent-audit-user.js";
@@ -32,11 +32,19 @@ function asTable(v: unknown): Table {
   return v && typeof v === "object" && !Array.isArray(v) ? (v as Table) : {};
 }
 
+/** The path with its deepest existing ancestor resolved, so non-existent leaves under symlinks match. */
 function real(p: string): string {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
+  let head = resolve(p);
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return join(realpathSync.native(head), ...rest.reverse());
+    } catch {
+      const up = dirname(head);
+      if (up === head) return resolve(p);
+      rest.push(basename(head));
+      head = up;
+    }
   }
 }
 
