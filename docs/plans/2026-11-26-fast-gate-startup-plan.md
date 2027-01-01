@@ -113,6 +113,21 @@ always refused). Milliseconds:
 On the same machine, `node -e 0` took 60–170 ms. The Phase 5 thresholds cannot be judged from
 these numbers: rerun the script on an idle machine (and on Windows, Phase 4) before deciding.
 
+Measured on macOS arm64 (Node v26.15.0, `node scripts/bench-gates.mjs --runs 20 --warmup 3`, 2026-12-31):
+
+| Gate | `cli.js` median / p95 | `gate.js`, no cache | `gate.js` with cache |
+| --- | --- | --- | --- |
+| gate-bash | 261.8 / 321.7 | 124.7 / 147.9 | 139.4 / 187.6 |
+| gate-env | 271.8 / 297.5 | 125.0 / 140.1 | 136.6 / 191.8 |
+| gate-egress | 264.7 / 321.5 | 115.2 / 126.3 | 102.0 / 118.7 |
+| gate-fs | 254.1 / 280.7 | 40.4 / 44.5 | 38.0 / 49.8 |
+| gate-limits | 266.2 / 330.1 | 81.1 / 104.0 | 75.0 / 151.4 |
+| gate-mcp | 255.9 / 433.0 | 65.9 / 128.2 | 60.7 / 67.0 |
+
+`gate.js` is 2x to 6.5x faster than `cli.js`. On macOS arm64 Node 26, `gate-bash` and `gate-env`
+were slightly slower with the compile cache enabled (p95 187.6 ms / 191.8 ms vs 147.9 ms / 140.1 ms
+without cache), while `gate-egress`, `gate-fs`, `gate-limits`, and `gate-mcp` were faster.
+
 ## Phase 3 — ship what is tested
 
 - [ ] A CI job (Linux and Windows) that runs `npm pack`, installs the tarball into a temp prefix,
