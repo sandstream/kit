@@ -15,6 +15,14 @@ import { rmTemp } from "./temp-cleanup.test-support.js";
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 
+/** The reader's own list, holding the key of the identity in `idDir`. */
+function writeReaderKeys(dir: string, idDir: string): string {
+  const file = join(dir, "reader-keys.json");
+  const key = ed25519Fingerprint(loadOrCreateIdentity(idDir).identity.publicKey);
+  writeFileSync(file, JSON.stringify({ keys: [key] }));
+  return file;
+}
+
 function writeSignedReceipt(repo: string, idDir: string, createdAt: string, gaps = false) {
   const receipt = buildReviewReceipt({
     repo: "sandstream/kit",
@@ -54,10 +62,8 @@ describe("readCompanyProofOverview: ok, missing, and stale (step 3b)", () => {
     try {
       const companyDir = join(dir, "company");
       const idTrusted = join(dir, "id-trusted");
-      const trustedFp = ed25519Fingerprint(loadOrCreateIdentity(idTrusted).identity.publicKey);
       mkdirSync(companyDir, { recursive: true });
-      const trustedKeysFile = join(dir, "reader-keys.json");
-      writeFileSync(trustedKeysFile, JSON.stringify({ keys: [trustedFp] }));
+      const trustedKeysFile = writeReaderKeys(dir, idTrusted);
       const t0 = Date.parse("2027-01-01T12:00:00.000Z");
 
       const repoOk = join(dir, "repo-ok");
@@ -138,10 +144,8 @@ describe("readCompanyProofOverview: tampered and untrusted (step 3b)", () => {
       const companyDir = join(dir, "company");
       const idTrusted = join(dir, "id-trusted");
       const idRogue = join(dir, "id-rogue");
-      const trustedFp = ed25519Fingerprint(loadOrCreateIdentity(idTrusted).identity.publicKey);
       mkdirSync(companyDir, { recursive: true });
-      const trustedKeysFile = join(dir, "reader-keys.json");
-      writeFileSync(trustedKeysFile, JSON.stringify({ keys: [trustedFp] }));
+      const trustedKeysFile = writeReaderKeys(dir, idTrusted);
       const t0 = Date.parse("2027-01-01T12:00:00.000Z");
 
       const repoTampered = join(dir, "repo-tampered");
