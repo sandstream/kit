@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,6 +69,31 @@ describe("classifyWritableRoot", () => {
       assert.match(JSON.stringify(c(resolve("/"))), /whole filesystem/);
     } finally {
       f.done();
+    }
+  });
+
+  it("resolves symlinked ancestors when the leaf folder does not exist yet", (t) => {
+    if (process.platform === "win32") {
+      t.skip("directory symlinks require elevation or developer mode on Windows");
+      return;
+    }
+    const base = mkdtempSync(join(tmpdir(), "kit-codex-ws-sym-"));
+    try {
+      const realHome = join(base, "real-home");
+      const linkHome = join(base, "link-home");
+      mkdirSync(join(realHome, "proj"), { recursive: true });
+      symlinkSync(realHome, linkHome, "dir");
+      const root = join(linkHome, "proj");
+      const codex = join(linkHome, ".codex");
+      const ssh = classifyWritableRoot(join(linkHome, ".ssh"), root, linkHome, codex);
+      assert.equal(ssh.inside, false);
+      assert.equal(ssh.wide, true);
+      assert.match(ssh.reach, /agent configs or credentials/);
+      assert.deepEqual(classifyWritableRoot(join(root, "future"), root, linkHome, codex), {
+        inside: true,
+      });
+    } finally {
+      rmTemp(base);
     }
   });
 });
