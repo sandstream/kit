@@ -28,11 +28,11 @@
   },
   {
     "package": "prettier",
-    "version": "3.10.2",
+    "version": "3.10.3",
     "rule": "threat-runtime-obfuscation",
     "file": "index.mjs",
-    "sha256": "56ceaae427d033fcaae220fc861e776d7ae82180558bff5bc2302358e5b470c8",
-    "reason": "Reviewed 2026-12-23 from the registry tarball (integrity equals package-lock.json). Line 12305 is byte for byte the line reviewed in 3.10.1 on 2026-11-28: `var ID_Start = /[...]/;`, a regex made only of \\x and \\u escapes, ranges and alternatives, the Unicode ID_Start table of the bundled @bybrave/json5 lib/unicode.js. The rest of the 3.10.1 to 3.10.2 change in this file is a list of class property node names, two removed strings and the version. index.mjs has no eval or new Function.",
+    "sha256": "be5eeb5aefa58d8f104677dea2b6dab9d11bca7dd94741ee15e9e2b788d08468",
+    "reason": "Reviewed 2027-01-01 from the registry tarball (integrity equals package-lock.json). Line 12305 is byte for byte the line reviewed in 3.10.1 on 2026-11-28 and 3.10.2 on 2026-12-23: `var ID_Start = /[...]/;`, a regex made only of \\x and \\u escapes, ranges and alternatives, the Unicode ID_Start table of the bundled @bybrave/json5 lib/unicode.js. The only changes in index.mjs from 3.10.2 to 3.10.3 are reordering DeclareExportDeclaration with two Flow comments in isExportDeclaration and the version string. index.mjs has no eval or new Function.",
     "expires": "2027-02-25"
   }
 ]
