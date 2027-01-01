@@ -33,6 +33,7 @@ import { claudeConfigHome } from "./claude-config-home.js";
 import { claudeMcpTrustRow } from "./claude-mcp-trust.js";
 import { claudeSandboxNetworkRow } from "./claude-sandbox-network.js";
 import { antigravityGateLiveness } from "./gate-liveness-antigravity.js";
+import { antigravitySkillVisibility } from "./gate-antigravity-skills.js";
 import type { SecurityCheckResult } from "./security-types.js";
 
 const NAME = "agent hooks disabled";
@@ -218,5 +219,7 @@ export function agentSettingsRows(root: string): SecurityCheckResult[] {
   ];
   const agy = antigravityGateLiveness(root);
   if (agy) rows.push(agy);
+  const agySkills = antigravitySkillVisibility(root);
+  if (agySkills) rows.push(agySkills);
   return rows;
 }
