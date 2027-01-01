@@ -17,6 +17,7 @@
 
 import { readFile, access } from "node:fs/promises";
 import { resolve, relative } from "node:path";
+import { attributeText, hasAttribute, hasSpread, openTags, type OpenTag } from "./design-tags.js";
 import { walkSourceFiles } from "./source-walk.js";
 import { workspaceSourceDirs } from "./workspaces.js";
 
@@ -80,32 +81,63 @@ interface A11yFinding {
   snippet: string;
 }
 
-const A11Y_RULES: Array<{ id: string; pattern: RegExp; description: string }> = [
-  {
-    id: "img-alt",
-    pattern: /<img\s+(?![^>]*\balt\s*=)[^>]*\/?>/,
-    description: "<img> without alt attribute",
-  },
+interface A11yRule {
+  id: string;
+  tag: string;
+  broken: (tag: OpenTag, source: string) => boolean;
+}
+
+const isLabelled = (tag: OpenTag): boolean =>
+  hasAttribute(tag, "aria-label") || hasAttribute(tag, "aria-labelledby");
+
+/** A `<label>` around the field, or one in the same file that names the field's id. */
+function hasLabelElement(tag: OpenTag, source: string): boolean {
+  const before = source.slice(0, tag.start);
+  if (before.lastIndexOf("<label") > before.lastIndexOf("</label")) return true;
+  const id = attributeText(tag, "id");
+  return (
+    id !== null &&
+    openTags(source, ["label"]).some((l) =>
+      [attributeText(l, "htmlFor"), attributeText(l, "for")].includes(id),
+    )
+  );
+}
+
+const A11Y_RULES: A11yRule[] = [
+  { id: "img-alt", tag: "img", broken: (tag) => !hasAttribute(tag, "alt") },
   {
     id: "button-empty",
-    // <button>...</button> with NO text content and no aria-label / aria-labelledby
-    pattern: /<button\s+(?![^>]*\baria-label(?:ledby)?\s*=)[^>]*>\s*<\/button>/,
-    description: "<button> with no text or aria-label",
+    tag: "button",
+    broken: (tag, source) =>
+      !isLabelled(tag) && (tag.selfClosing || /^\s*<\/button\s*>/.test(source.slice(tag.end))),
   },
-  {
-    id: "anchor-no-href",
-    pattern: /<a\s+(?![^>]*\bhref\s*=)[^>]*>/,
-    description: "<a> without href",
-  },
+  { id: "anchor-no-href", tag: "a", broken: (tag) => !hasAttribute(tag, "href") },
   {
     id: "input-no-label",
-    // <input> with no aria-label/aria-labelledby (label-association is harder
-    // to verify statically, so we only flag the obvious missing-aria case)
-    pattern:
-      /<input\s+(?![^>]*\baria-label(?:ledby)?\s*=)(?![^>]*\btype\s*=\s*['"](?:hidden|submit|button)['"])[^>]*\/?>/,
-    description: "<input> without aria-label (and not type=hidden/submit/button)",
+    tag: "input",
+    broken: (tag, source) =>
+      !isLabelled(tag) &&
+      !hasLabelElement(tag, source) &&
+      !/(?:^|\s)type\s*=\s*\{?\s*['"](?:hidden|submit|button)['"]/.test(tag.attributes),
   },
 ];
+const A11Y_TAGS = A11Y_RULES.map((rule) => rule.tag);
+
+/** The findings in one file. A tag that takes attributes from elsewhere cannot be judged here. */
+function a11yFindingsIn(file: string, source: string): A11yFinding[] {
+  const findings: A11yFinding[] = [];
+  for (const tag of openTags(source, A11Y_TAGS)) {
+    const rule = A11Y_RULES.find((r) => r.tag === tag.name);
+    if (!rule || hasSpread(tag) || !rule.broken(tag, source)) continue;
+    findings.push({
+      file,
+      line: source.slice(0, tag.start).split("\n").length,
+      rule: rule.id,
+      snippet: source.slice(tag.start, tag.end).replace(/\s+/g, " ").slice(0, 120),
+    });
+  }
+  return findings;
+}
 
 async function scanA11y(srcRoots: string[], root: string): Promise<A11yFinding[]> {
   const findings: A11yFinding[] = [];
@@ -120,20 +152,7 @@ async function scanA11y(srcRoots: string[], root: string): Promise<A11yFinding[]
         continue;
       }
       // Comments/docstrings are documentation, not rendered UI — strip before matching.
-      const lines = stripComments(content).split("\n");
-      for (let i = 0; i < lines.length; i++) {
-        const line = lines[i];
-        for (const rule of A11Y_RULES) {
-          if (rule.pattern.test(line)) {
-            findings.push({
-              file: relative(root, file),
-              line: i + 1,
-              rule: rule.id,
-              snippet: line.trim().slice(0, 120),
-            });
-          }
-        }
-      }
+      findings.push(...a11yFindingsIn(relative(root, file), stripComments(content)));
     }
   }
   return findings;
