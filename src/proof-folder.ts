@@ -17,6 +17,7 @@ import { loadOrCreateIdentity, signWithIdentity } from "./identity.js";
 import { readReceipt } from "./review-receipt-history-io.js";
 import { REVIEW_RECEIPT_FILE } from "./review-receipt-worktree.js";
 import type { SignedReviewReceipt } from "./review-receipt.js";
+import { namesHomePath } from "./utils/home-paths.js";
 import { redactSecrets } from "./utils/redactSecrets.js";
 
 export const PROOF_BUNDLE_SCHEMA = "kit-company-proof-bundle/v1";
@@ -96,10 +97,16 @@ function readOptionalReceipt(cwd: string, receiptFile?: string): SignedReviewRec
   return JSON.parse(text) as SignedReviewReceipt;
 }
 
-function assertSafeReceipt(receipt: SignedReviewReceipt): void {
+function assertSafeReceipt(receipt: SignedReviewReceipt, home?: string): void {
   const cmd = receipt.gate?.command ?? "";
   if (!ALLOWED_GATE_CMD_RE.test(cmd)) {
     throw new Error("refusing to publish receipt with unexpected gate command text");
+  }
+  // The receipt is signed, so its text cannot be changed here without breaking the signature.
+  if (namesHomePath(receipt, home)) {
+    throw new Error(
+      "refusing to publish a receipt that names a home folder; make a new one with `kit review --receipt`",
+    );
   }
   for (const failure of receipt.gate?.failures ?? []) {
     if (redactSecrets(failure) !== failure) {
@@ -158,7 +165,7 @@ export function publishProofBundle(opts: PublishProofOptions): PublishProofResul
   const nowMs = opts.nowMs ?? Date.now();
   const kitVersion = opts.kitVersion ?? "unknown";
   const receipt = readOptionalReceipt(cwd, opts.receiptFile);
-  if (receipt) assertSafeReceipt(receipt);
+  if (receipt) assertSafeReceipt(receipt, opts.home);
 
   const { identity } = loadOrCreateIdentity(opts.identityDir);
   const fp = ed25519Fingerprint(identity.publicKey);
