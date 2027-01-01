@@ -5,8 +5,8 @@
  * into a local folder the company owns and syncs itself. Zero server, zero network calls,
  * no secrets, no raw command text, no local home paths.
  */
-import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
 import { basename, join, resolve } from "node:path";
 import type { HarnessEnv } from "./claude-config-home.js";
@@ -151,6 +151,21 @@ function loadSanitizedGateProofs(
     }));
 }
 
+/**
+ * Write beside the bundle and rename over it. Others can write to this folder: a link planted at the
+ * bundle's name is replaced instead of followed, and a reader never sees half a file.
+ */
+function replaceBundle(path: string, text: string): void {
+  const temp = `${path}.${randomBytes(6).toString("hex")}.tmp`;
+  try {
+    writeFileSync(temp, text, { encoding: "utf8", flag: "wx" });
+    renameSync(temp, path);
+  } catch (err) {
+    rmSync(temp, { force: true });
+    throw err;
+  }
+}
+
 /** Sanitize, sign with Ed25519, and write a proof bundle to the company folder. */
 export function publishProofBundle(opts: PublishProofOptions): PublishProofResult {
   const companyDir = resolve(opts.companyDir);
@@ -191,7 +206,7 @@ export function publishProofBundle(opts: PublishProofOptions): PublishProofResul
   const outDir = join(companyDir, "machines", safeSlug(machine.replace(/:/g, "-"), "machine"));
   mkdirSync(outDir, { recursive: true });
   const outPath = join(outDir, `${projectSlug}.json`);
-  writeFileSync(outPath, JSON.stringify(signed, null, 2) + "\n", "utf8");
+  replaceBundle(outPath, JSON.stringify(signed, null, 2) + "\n");
 
   return {
     ok: true,
