@@ -3,6 +3,9 @@
 > Steps use checkbox (`- [ ]`) syntax for tracking. Each phase lands as its own PR with green
 > CI before the next starts.
 
+Status: IN PROGRESS. Phases 1–3 are done (#688, #1292, #1370); Phases 4–5 and Phase 6 (2027-04-30)
+are open.
+
 **Goal:** Make kit follow, and then recommend, the Node.js setup that is safest:
 
 - **Run** on the active LTS, latest patch, updated automatically. This covers CI, the Docker image and dev.
@@ -51,17 +54,17 @@ Then ship deterministic checks so kit tells other repositories the same.
 
 Done in #688 (image reports Node 22.23.4, built and run). Dependabot closed #627 itself once the ignore rules landed.
 
-## Phase 2: test the active LTS beside the floor
+## Phase 2: test the active LTS beside the floor (done, #1292 and #1370)
 
-- [ ] Turn the Linux `build-and-test` job into a matrix over `node-version: ["22", "26"]`, keeping every existing step.
-- [ ] Record any failure on 26 and fix it in kit code, not by pinning the test to 22.
-- [ ] Keep a single required check name. Use an aggregator job if the matrix renames it. `kit gha-audit` flags a matrix job that can skip itself green.
+- [x] Turn the Linux `build-and-test` job into a matrix over `node-version: ["22", "26"]`, keeping every existing step. (Done in #1292 and #1370: primary Linux jobs run on Node 26 and `linux-node-22` runs the full suite on the floor; `src/node-major-agreement.test.ts` guards agreement across `mise.toml`, `.kit.toml`, Dockerfile and workflows.)
+- [x] Record any failure on 26 and fix it in kit code, not by pinning the test to 22.
+- [x] Keep a single required check name. Use an aggregator job if the matrix renames it. `kit gha-audit` flags a matrix job that can skip itself green. (`build-and-test` aggregates `scope`, `checks`, `linux-shard`, `linux-node-22`, and `mod`.)
 
-## Phase 3: run the image on the active LTS
+## Phase 3: run the image on the active LTS (done, #1370)
 
-- [ ] Move the three `FROM` lines to `node:26-alpine@sha256:<digest>`, once Phase 2 is green on 26.
-- [ ] Confirm the Docker workflow's build, scan and smoke steps pass, and record the image's `NODE_VERSION`.
-- [ ] Decide npm 12 for the image in the same PR. The image pins `npm@11.21.1`, the latest 11.x; npm 12.2.1's `engines` (`^22.22.2 || ^24.15.0 || >=26.0.0`) allow both 22 and 26, so the only question is the major change, not the runtime.
+- [x] Move the three `FROM` lines to `node:26-alpine@sha256:<digest>`, once Phase 2 is green on 26. (Done in #1370: shared `node-base` stage pinned to `node:26-alpine3.24@sha256:...`, updated by Dependabot.)
+- [x] Confirm the Docker workflow's build, scan and smoke steps pass, and record the image's `NODE_VERSION`.
+- [x] Decide npm 12 for the image in the same PR. The image pins `npm@11.21.1`, the latest 11.x; npm 12.2.1's `engines` (`^22.22.2 || ^24.15.0 || >=26.0.0`) allow both 22 and 26, so the only question is the major change, not the runtime.
 
 ## Phase 4: kit check, frozen base image
 

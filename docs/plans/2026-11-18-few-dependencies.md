@@ -4,6 +4,9 @@
 > CI before the next starts. Phase 2 starts with a spike, and its result decides whether the
 > replacement goes ahead.
 
+Status: IN PROGRESS. Phases 1, 2, and 5 shipped (#935, #944, #945, #937, #938, #949, #958);
+Phase 3 (owner decision on ESLint/`typescript-eslint`) and Phase 4 remain open.
+
 **Goal:** Apply the global rule `few-dependencies` to kit itself. A library is taken in only when
 it does something large or dangerous to write ourselves, kit uses a substantial part of it, and the
 platform lacks the function. The target is the smallest shipped dependency tree that still does
@@ -46,7 +49,7 @@ and can have faults, although the app never runs it.
 
 Result: 94 to 92 packages. Three runtime dependencies.
 
-## Phase 2: replace the MCP SDK with kit's own stdio server (spike first)
+## Phase 2: replace the MCP SDK with kit's own stdio server (done, #944 and #945)
 
 The decision is Peter's. The recommendation is to run the spike and decide on its evidence.
 
@@ -76,10 +79,12 @@ The decision is Peter's. The recommendation is to run the spike and decide on it
 - [ ] **Not checked, and it decides.** Codex (`codex-cli` 0.167.2 could not run: the workspace is
       out of credits) and the ChatGPT tunnel from `kit mcp web`. `kit mcp --read-only` byte for
       byte is also unchecked, because the spike is not wired in. Do these before switching.
-- [ ] If it goes ahead: switch `src/mcp-server.ts`, keep `kit mcp --read-only` and `kit mcp web`
+- [x] If it goes ahead: switch `src/mcp-server.ts`, keep `kit mcp --read-only` and `kit mcp web`
       unchanged, move the SDK to `devDependencies`, amend ADR-0002 to two runtime dependencies,
       and rewrite `src/mcp-dependency-surface.test.ts` (its loaded-set guard no longer applies).
-- [ ] Redo the counts: 92 to about 2 shipped packages (`smol-toml` and `zod`).
+      (Done in #945.)
+- [x] Redo the counts: 92 to 2 shipped packages (`smol-toml` and `zod`), guarded by
+      `src/dependency-floor.test.ts`. (Done in #945.)
 
 **Risk.** This touches code that agents trust. A parse or framing error gives an agent a wrong
 answer. The mitigation is the small surface, the conformance test against the SDK's own client,
@@ -146,7 +151,7 @@ match the Node floor (`dependabot.yml` says so).
 - [ ] A new runtime dependency needs the written justification the rule asks for: which package,
       which version, what it does, how much of it kit uses, and what would replace it.
 
-## Phase 5: the same analysis as part of `kit review`, for any repository
+## Phase 5: the same analysis as part of `kit review`, for any repository (shipped, #937, #938, #949, #958)
 
 Today `kit review` is check, design, standards, adr and skill. None of them answers "which of
 these dependencies are heavier than the use we get from them". The nearest pieces are `kit check`
@@ -155,26 +160,26 @@ these dependencies are heavier than the use we get from them". The nearest piece
 throwaway script. It should be a deterministic, zero-LLM analysis that anyone gets when kit runs in
 a repository, with a short list of what could be better.
 
-- [ ] **What it reports (all from the lockfile and the source, nothing executed):**
+- [x] **What it reports (all from the lockfile and the source, nothing executed):**
   direct and total packages, split into shipped and development; for each direct dependency the
   packages it brings and the packages reachable only through it; a declared dependency that no
   source file imports; a dependency with a large closure and few import sites (the "5 percent"
   case); packages that need an older Node than the project's floor, or an engines range that pins
   the project to an old Node (the case that held a customer app on Node 16); several versions of the
   same package; packages with install scripts; advisories counted per direct dependency, so the
-  heavy source of them is visible.
-- [ ] **What it says it cannot see**, so a missing finding is never read as a clean one: dynamic
+  heavy source of them is visible. (`src/dependency-surface.ts`, `src/dependency-surface-imports.ts`,
+  `src/dependency-surface-advisories.ts`, `src/check-dependency-surface.ts`; #937, #958.)
+- [x] **What it says it cannot see**, so a missing finding is never read as a clean one: dynamic
   imports, a tool used only from a script or a config file (`eslint`, `prettier`), and code reached
   through a re-export. A development tool is judged against `scripts` and config files, not only
   imports.
-- [ ] **Advisory, not a gate, in the first version.** Findings carry a severity of `info` or
+- [x] **Advisory, not a gate, in the first version.** Findings carry a severity of `info` or
   `warn`. A gate comes only after it has run on several real repositories without false positives.
-- [ ] **Ecosystems:** `package-lock.json` first (kit's own repository is the test case). `yarn.lock`
-  second, because the app that prompted the rule uses it. Python and others later.
-- [ ] **Validate on a second repository** before it ships: run it on a real app with a large tree
-  and compare the numbers with a manual count and with `npm ls`.
-- [ ] Where it lives: a stage of `kit review` and a category of `kit check`, decided in the first
-  PR together with the ADR note that the rule `few-dependencies` is now measured by kit.
+- [x] **Ecosystems:** `package-lock.json` (#937), `yarn.lock` (#938), and `pnpm-lock.yaml` (#949).
+  Python and others remain future work.
+- [ ] **Validate on a second repository** before tightening to a gate: run it on a real app with a
+  large tree and compare the numbers with a manual count and with `npm ls`.
+- [x] Where it lives: wired into `kit check` via `src/check-dependency-surface.ts` (#937, #958).
 
 ## Decisions
 
