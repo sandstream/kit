@@ -20,6 +20,9 @@ on:
       - "src/commands/pr-worker*"
       - "src/utils/secure-perms*"
       - "src/utils/same-file*"
+      - "src/audit-log-path*"
+      - "src/audit-write-lock*"
+      - "src/audit-anchor-store*"
       - "src/open*"
       - "src/browser*"
       - ".github/workflows/macos.yml"
@@ -38,6 +41,9 @@ on:
       - "src/commands/pr-worker*"
       - "src/utils/secure-perms*"
       - "src/utils/same-file*"
+      - "src/audit-log-path*"
+      - "src/audit-write-lock*"
+      - "src/audit-anchor-store*"
       - "src/open*"
       - "src/browser*"
       - ".github/workflows/macos.yml"
@@ -91,6 +97,8 @@ jobs:
             dist/pr-follow-up-codex.test.js \
             dist/utils/secure-perms.test.js \
             dist/utils/same-file.test.js \
+            dist/audit-log-path.test.js \
+            dist/audit-write-lock.test.js \
             dist/open.test.js
 
   # Full test suite on macOS arm64 nightly (and manual dispatch) so macOS-only failures surface
