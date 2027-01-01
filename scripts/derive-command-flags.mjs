@@ -292,9 +292,8 @@ export function emit(surface) {
  * Return accepted flags, or null when the command has no table entry.
  * The dispatcher skips absent entries. The self-audit reports that gap.
  */
-export function flagsForCommand(verb: string): readonly string[] | null {
-  return Object.hasOwn(COMMAND_FLAGS, verb) ? COMMAND_FLAGS[verb] : null;
-}
+export const flagsForCommand = (verb: string): readonly string[] | null =>
+  Object.hasOwn(COMMAND_FLAGS, verb) ? COMMAND_FLAGS[verb] : null;
 `);
   return lines.join("\n");
 }

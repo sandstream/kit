@@ -71,6 +71,7 @@ export const HELP_CATEGORIES: [string, string[]][] = [
       "airgap",
       "broker",
       "gate-test",
+      "proof",
     ],
   ],
   [

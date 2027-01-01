@@ -296,7 +296,7 @@
       "name": "Audit and evidence",
       "adrs": ["ADR-0007", "ADR-0009"],
       "owner": "person",
-      "prefix": ["src/audit", "src/decision", "src/incoming-trust/", "src/rig/"],
+      "prefix": ["src/audit", "src/decision", "src/incoming-trust/", "src/proof-", "src/rig/"],
       "exact": [
         "src/check-attestation-v2.ts",
         "src/check-attestation.ts",

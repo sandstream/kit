@@ -103,6 +103,7 @@ import { cmdAudit } from "./commands/audit.js";
 import { cmdMcp } from "./commands/mcp.js";
 import { cmdHooks } from "./commands/hooks.js";
 import { cmdGateTest } from "./commands/gate-test.js";
+import { cmdProof } from "./commands/proof.js";
 import { cmdPlugin } from "./plugins-cli.js";
 import { cmdTriage } from "./commands/triage.js";
 import { cmdTools } from "./commands/tools.js";
@@ -1002,6 +1003,11 @@ const COMMAND_REGISTRY: Record<string, CommandDescriptor> = {
     handler: cmdGateTest,
     stability: "experimental",
     help: "Prove that gate-bash actually fires in your agent harness: issue a one-time test command, fire it in the agent (always refused by gate-bash; exits non-zero if unrefused), and verify the recorded refusal (issue|fire <code>|verify <code> [--ttl <sec>] [--json])",
+  },
+  proof: {
+    handler: cmdProof,
+    stability: "experimental",
+    help: "Company shared proof folder (offline, zero network): publish sanitized signed receipts and gate proofs to --dir <folder> (or KIT_PROOF_DIR), and read overview across computers, projects, last proof and gaps (publish|overview [--dir <folder>] [--key <key>] [--max-age-days <n>] [--json])",
   },
 };
 
