@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { readFileSync, symlinkSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import {
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
@@ -8,6 +18,33 @@ import {
   runAuditWorkers,
   startAuditWorker,
 } from "./audit-concurrency.test-support.js";
+import { canonicalAuditLogPath } from "./audit-log-path.js";
+
+test(
+  "a file another process keeps replacing is not taken for a hard-linked one",
+  // Windows can refuse a rename over a file in use, which would end the replacing process.
+  { skip: process.platform === "win32" && "Windows can refuse a rename over a file in use" },
+  async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "kit-audit-replaced-")));
+    const index = join(dir, "index.json");
+    writeFileSync(index, "{}");
+    const source = `
+      const { renameSync, writeFileSync } = require("node:fs");
+      process.stdout.write("ready");
+      for (;;) { writeFileSync("next", "{}"); renameSync("next", "index.json"); }
+    `;
+    const writer = spawn(process.execPath, ["--eval", source], { cwd: dir });
+    const closed = once(writer, "close");
+    try {
+      await once(writer.stdout, "data");
+      for (let read = 0; read < 50_000; read++) assert.equal(canonicalAuditLogPath(index), index);
+    } finally {
+      writer.kill("SIGKILL");
+      await closed;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 test("a legacy seal under a directory alias advances and verifies through both paths", async (t) => {
   const fixture = auditFixture(t, true);
