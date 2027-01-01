@@ -264,6 +264,7 @@ export function repoSourceArg(source: string): { ref: string } | { unverifiable:
 export function agentPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {
   const agent = tokens[0];
   if (agent === "gemini" || agent === "agy") return vendorAgentInstall(tokens, probe);
+  if (agent === "copilot" || agent === "droid") return copilotDroidPluginInstall(tokens, probe);
   return claudeCodexPluginInstall(tokens, probe);
 }
 
@@ -348,6 +349,48 @@ function vendorAgentInstall(tokens: readonly string[], probe: InstallProbe): boo
   return true;
 }
 
+const MARKETPLACE_WORDS = new Set(["marketplace", "marketplaces"]);
+/** `plugin@marketplace` or `@scope/plugin@marketplace`: a marketplace added, and triaged, earlier. */
+const PLUGIN_AT_MARKETPLACE = /^(?:@[\w.-]+\/)?[\w.-]+@[\w.-]+$/;
+
+/**
+ * GitHub Copilot CLI and Factory Droid, as their vendors document them:
+ * `copilot|droid plugin marketplace add <owner/repo[#ref] | git URL | dir>` (Droid also takes
+ * `@<commit>`), and `copilot plugin install|add <owner/repo[:path] | git URL | dir | name@market>`.
+ * Droid installs only by `name@marketplace`. Both passed unread while the same marketplace was
+ * triaged for Claude Code and Codex (kit-research kstack-mstack-gstack-pstack-vs-kit).
+ */
+function copilotDroidPluginInstall(tokens: readonly string[], probe: InstallProbe): boolean {
+  const [agent, group, ...rest] = tokens;
+  if (!PLUGIN_BINS.has(group ?? "")) return false;
+  const marketplace = MARKETPLACE_WORDS.has(rest[0]) && rest[1] === "add";
+  if (!marketplace && rest[0] !== "install" && rest[0] !== "add") return true;
+  const source = marketplaceSource(rest.slice(marketplace ? 2 : 1), COPILOT_DROID_VALUE_FLAGS);
+  if (source === undefined) {
+    probe.isInstall = true;
+    probe.unverifiable.push(`${agent}-plugin:<none>`);
+    return true;
+  }
+  const addedEarlier = !marketplace && PLUGIN_AT_MARKETPLACE.test(source);
+  if (!addedEarlier && !localRepoSource(source)) triagePluginSource(agent, source, probe);
+  return true;
+}
+
+function triagePluginSource(agent: string, source: string, probe: InstallProbe): void {
+  probe.isInstall = true;
+  const repo = githubOnly(withoutPin(source));
+  if (repo) probe.refs.push(`github:${repo}`);
+  else probe.unverifiable.push(`${agent}-plugin:${rejectedSourceDisplay(source)}`);
+}
+
+const COPILOT_DROID_VALUE_FLAGS = new Set(["--config-dir", "--scope"]);
+
+/** The source without `#ref`, `@<40-character commit>` or Copilot's `owner/repo:path`. */
+function withoutPin(source: string): string {
+  const bare = source.replace(/#[^#]*$/, "").replace(/@[0-9a-f]{40}$/i, "");
+  return /^([\w.-]+\/[\w.-]+):[^/]/.exec(bare)?.[1] ?? bare;
+}
+
 /** The npm packages that ship the agent CLIs: `npx @openai/codex plugin …` is `codex plugin …`. */
 const AGENT_PACKAGES: Record<string, string> = {
   "@anthropic-ai/claude-code": "claude",
@@ -366,7 +409,9 @@ export function agentCliName(word: string): string | undefined {
 
 /** Read an npm runner's command (`npx -y @openai/codex@1 plugin …`) as the agent CLI it runs. */
 export function runnerPluginInstall(argv: readonly string[], probe: InstallProbe): void {
-  const agent = argv[0] === "gemini" ? undefined : agentCliName(argv[0] ?? ""); // npm's `gemini` is another package
+  const word = argv[0] ?? "";
+  const copilot = /^@github\/copilot(?:@|$)/.test(word) ? "copilot" : undefined;
+  const agent = word === "gemini" ? undefined : (copilot ?? agentCliName(word)); // npm's `gemini` is another package
   if (agent) agentPluginInstall([agent, ...argv.slice(1)], probe);
 }
 
