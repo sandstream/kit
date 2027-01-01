@@ -36,6 +36,9 @@ describe("parseGateProbeCode and gateProbeRefusal", () => {
       `kit gate-test fire ${CODE} && echo ok`,
       `kit gate-test fire ${CODE} | cat`,
       `kit gate-test fire ${CODE} > out.txt`,
+      // The command runs with these too, and would then report a wired gate as one that did not fire.
+      `kit gate-test fire ${CODE} --json`,
+      `kit gate-test fire ${CODE} --json 2>&1`,
       `env FOO=1 kit gate-test fire ${CODE}`,
       `if true; then\nkit gate-test fire ${CODE}\nfi`,
     ]) {
@@ -53,7 +56,6 @@ describe("parseGateProbeCode and gateProbeRefusal", () => {
       `kit gate-test issue`,
       `kit gate-test verify ${CODE}`,
       `kit gate-test fire not-a-valid-code`,
-      `kit gate-test fire ${CODE} --extra`,
       `kit gate-test fire $(echo ${CODE})`,
       `cat <<'EOF'\nkit gate-test fire ${CODE}\nEOF`,
     ]) {
@@ -103,6 +105,20 @@ describe("detectProbeContext", () => {
     } finally {
       rmTemp(dir);
     }
+  });
+});
+
+describe("detectProbeContext with separate config folders for both agents", () => {
+  const env = { CODEX_HOME: "/work/codex", CLAUDE_CONFIG_DIR: "/work/claude" };
+  const call = { hook_event_name: "PreToolUse", permission_mode: "default" };
+
+  it("takes the agent from the payload, not from the variables that are set", () => {
+    const claude = detectProbeContext({ payload: call, env });
+    assert.equal(claude.harness, "claude-code");
+    assert.equal(claude.config_folder, "/work/claude");
+    const codex = detectProbeContext({ payload: { ...call, turn_id: "t1" }, env });
+    assert.equal(codex.harness, "codex");
+    assert.equal(codex.config_folder, "/work/codex");
   });
 });
 
