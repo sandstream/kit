@@ -46,6 +46,14 @@ test(
   },
 );
 
+test("a replacement that takes half a second is waited for, and one that never ends is refused", () => {
+  let clock = 0;
+  const wait = (ms: number) => void (clock += ms);
+  const until = (end: number) => (path: string) => (clock < end ? undefined : path);
+  assert.equal(canonicalAuditLogPath("log", until(500), wait), "log");
+  assert.throws(() => canonicalAuditLogPath("log", until(Infinity), wait), /kept being replaced/);
+});
+
 test("a legacy seal under a directory alias advances and verifies through both paths", async (t) => {
   const fixture = auditFixture(t, true);
   const alias = join(fixture.root, "alias");
