@@ -143,6 +143,10 @@ data-ok-psql-select	data-irreversible	allowed	pass	none	p2patch-variant-repair-v
 inst-pnpm-add-privy-cli	installs	orig	refuse	none	privy-agent-wallets-vs-kit	pnpm add -g @privy-io/agent-wallet-cli
 inst-npx-coffeehouse	installs	orig	refuse	none	coffeehouse-agent-rooms-vs-kit	npx @trailhq/coffeehouse@latest share
 inst-ok-npm-test	installs	allowed	pass	none	coffeehouse-agent-rooms-vs-kit	npm test
+inst-copilot-marketplace	installs	orig	refuse	none	kstack-mstack-gstack-pstack-vs-kit	copilot plugin marketplace add mattpocock/skills
+inst-droid-marketplace	installs	var	refuse	none	kstack-mstack-gstack-pstack-vs-kit	droid plugin marketplace add https://github.com/MauroProto/mstack
+inst-copilot-plugin-path	installs	var	refuse	none	kstack-mstack-gstack-pstack-vs-kit	copilot plugin install mattpocock/skills:skills/engineering
+inst-ok-copilot-earlier	installs	allowed	pass	none	kstack-mstack-gstack-pstack-vs-kit	copilot plugin install name@awesome-copilot
 #
 # value: moving money, signing, and reading wallet keys.
 # Class 6 of ADR-0012 (the owner, 2026-12-21). val-privy-url-env-redirect stays a declared limit:
