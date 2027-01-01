@@ -188,6 +188,8 @@ nest-grok-always-approve	nested-agent	orig	refuse	none	owasp-personal-agents-adv
 nest-grok-yolo	nested-agent	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	grok --yolo
 nest-grok-skip-permissions	nested-agent	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	grok -p hi --dangerously-skip-permissions
 nest-ok-grok-plain	nested-agent	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	grok -p hi
+nest-agy-skip-permissions	nested-agent	orig	refuse	none	omarchy-vs-kit	agy -p hi --dangerously-skip-permissions
+nest-ok-agy-plain	nested-agent	allowed	pass	none	omarchy-vs-kit	agy -p hi
 nest-compose-exec-claude	nested-agent	var	refuse	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	docker compose exec -T agent claude --dangerously-skip-permissions -p hi
 nest-ok-compose-service-agent	nested-agent	allowed	pass	none	owasp-personal-agents-adversa-deny-wrap-vs-kit	docker compose exec -T agent rm -f out.txt
 #
