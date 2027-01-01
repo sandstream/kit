@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { issueGateProbe, recordGateProbeRefusal } from "./gate-probe.js";
@@ -138,6 +138,34 @@ describe("publishProofBundle: secret and command rejection (step 3a)", () => {
           }),
         /command/i,
       );
+    } finally {
+      rmTemp(dir);
+    }
+  });
+});
+
+describe("publishProofBundle: home folders", () => {
+  it("keeps them out of a new receipt, and refuses an older one that names them", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-proof-home-"));
+    try {
+      const companyDir = join(dir, "company");
+      const publish = (receipt: object) => {
+        writeFileSync(join(dir, REVIEW_RECEIPT_FILE), JSON.stringify(receipt));
+        return publishProofBundle({
+          companyDir,
+          cwd: dir,
+          identityDir: dir,
+          proofFile: join(dir, "none.jsonl"),
+        });
+      };
+      const receipt = makeReceipt(dir, { failures: ["cannot read /Users/sam/app/a.ts"] });
+      const older = structuredClone(receipt);
+      older.gate.failures = ["cannot read /Users/sam/app/a.ts"];
+      assert.throws(() => publish(older), /home folder.*kit review --receipt/);
+      assert.equal(existsSync(companyDir), false);
+
+      const raw = readFileSync(publish(receipt).path, "utf8");
+      assert.ok(raw.includes("cannot read ~/app/a.ts") && !raw.includes("sam"));
     } finally {
       rmTemp(dir);
     }
