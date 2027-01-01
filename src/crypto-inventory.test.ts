@@ -145,3 +145,21 @@ describe("crypto inventory: other languages", () => {
     assert.deepEqual(scanCryptoText(`createHash("md5")`, "notes.md"), []);
   });
 });
+
+describe("the size of a finite-field DH key made with generateKeyPair", () => {
+  const dh = (options: string) =>
+    scanCryptoText(`generateKeyPairSync("dh", { ${options} });\n`, "d.js")[0];
+
+  it("reads primeLength and a named group", () => {
+    assert.deepEqual(
+      [dh("primeLength: 1024")?.algorithm, dh("primeLength: 1024")?.status],
+      ["DH-1024", "broken"],
+    );
+    assert.equal(dh("primeLength: 2048")?.status, "under-floor");
+    assert.deepEqual(
+      [dh('group: "modp2"')?.algorithm, dh('group: "modp2"')?.status],
+      ["DH-1024", "broken"],
+    );
+    assert.equal(dh('group: "modp15"')?.status, "quantum-vulnerable");
+  });
+});
