@@ -56,7 +56,8 @@ describe("readCompanyProofOverview: ok, missing, and stale (step 3b)", () => {
       const idTrusted = join(dir, "id-trusted");
       const trustedFp = ed25519Fingerprint(loadOrCreateIdentity(idTrusted).identity.publicKey);
       mkdirSync(companyDir, { recursive: true });
-      writeFileSync(join(companyDir, "trusted-keys.json"), JSON.stringify({ keys: [trustedFp] }));
+      const trustedKeysFile = join(dir, "reader-keys.json");
+      writeFileSync(trustedKeysFile, JSON.stringify({ keys: [trustedFp] }));
       const t0 = Date.parse("2027-01-01T12:00:00.000Z");
 
       const repoOk = join(dir, "repo-ok");
@@ -110,7 +111,10 @@ describe("readCompanyProofOverview: ok, missing, and stale (step 3b)", () => {
         nowMs: t0 + 3000,
       });
 
-      const overview = readCompanyProofOverview(companyDir, { nowMs: t0 + 10_000 });
+      const overview = readCompanyProofOverview(companyDir, {
+        nowMs: t0 + 10_000,
+        trustedKeysFile,
+      });
       const byMachine = new Map(overview.entries.map((e) => [e.machine.split(":")[0], e]));
       assert.equal(byMachine.get("mac-clean")?.status, "ok");
       assert.equal(byMachine.get("mac-missing")?.status, "missing");
@@ -136,7 +140,8 @@ describe("readCompanyProofOverview: tampered and untrusted (step 3b)", () => {
       const idRogue = join(dir, "id-rogue");
       const trustedFp = ed25519Fingerprint(loadOrCreateIdentity(idTrusted).identity.publicKey);
       mkdirSync(companyDir, { recursive: true });
-      writeFileSync(join(companyDir, "trusted-keys.json"), JSON.stringify({ keys: [trustedFp] }));
+      const trustedKeysFile = join(dir, "reader-keys.json");
+      writeFileSync(trustedKeysFile, JSON.stringify({ keys: [trustedFp] }));
       const t0 = Date.parse("2027-01-01T12:00:00.000Z");
 
       const repoTampered = join(dir, "repo-tampered");
@@ -170,7 +175,10 @@ describe("readCompanyProofOverview: tampered and untrusted (step 3b)", () => {
         nowMs: t0 + 3000,
       });
 
-      const overview = readCompanyProofOverview(companyDir, { nowMs: t0 + 10_000 });
+      const overview = readCompanyProofOverview(companyDir, {
+        nowMs: t0 + 10_000,
+        trustedKeysFile,
+      });
       const byMachine = new Map(overview.entries.map((e) => [e.machine.split(":")[0], e]));
       assert.equal(byMachine.get("mac-tampered")?.status, "unverifiable");
       assert.equal(byMachine.get("mac-rogue")?.status, "unverifiable");
