@@ -24,6 +24,10 @@ on:
         description: Set to "true" to print per-file wall times for each shard instead of running the suite (#675)
         required: false
         default: ""
+      bench_gates:
+        description: Set to "true" to run scripts/bench-gates.mjs on shard 1 instead of running the suite (Phase 4)
+        required: false
+        default: ""
   pull_request: {}
   push:
     branches:
@@ -54,7 +58,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
-          FOCUSED: ${{ inputs.test_file != '' || inputs.time_files == 'true' }}
+          FOCUSED: ${{ inputs.test_file != '' || inputs.time_files == 'true' || inputs.bench_gates == 'true' }}
         run: node scripts/ci-scope.mjs --event "$EVENT_NAME" --base "$PR_BASE" --head "$PR_HEAD" --focused "$FOCUSED"
       - name: Set up Node.js
         if: steps.detect.outputs.matrix == 'true'
@@ -141,8 +145,11 @@ jobs:
         env:
           KIT_TEST_SHARD: ${{ matrix.shard }}/8
         run: node scripts/time-test-files.mjs
+      - name: Benchmark gate startup (shard 1, dispatch only)
+        if: inputs.bench_gates == 'true' && matrix.shard == 1
+        run: node scripts/bench-gates.mjs --runs 20 --warmup 3
       - name: Unit tests (shard ${{ matrix.shard }}/8)
-        if: inputs.test_file == '' && inputs.time_files != 'true'
+        if: inputs.test_file == '' && inputs.time_files != 'true' && inputs.bench_gates != 'true'
         shell: bash
         env:
           KIT_TEST_SHARD: ${{ matrix.shard }}/8
