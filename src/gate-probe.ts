@@ -103,7 +103,8 @@ function probeCodeInSegment(segment: string): string | null {
   const { argv, unverifiable } = unwrapCommandWrappers(words.slice(start));
   if (unverifiable.length > 0) return null;
   const args = kitArguments(argv);
-  if (!args || args.length !== 3) return null;
+  // Anything after the code (`--json`) changes nothing: the command still runs, so it is refused.
+  if (!args || args.length < 3) return null;
   if (args[0] !== "gate-test" || args[1] !== "fire") return null;
   return GATE_PROBE_CODE_RE.test(args[2]!) ? args[2]! : null;
 }
@@ -162,8 +163,12 @@ function detectHarness(format: string, payload: unknown, env: HarnessEnv): Probe
   const call = (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>;
   if (fmt === "antigravity" || call.toolCall !== undefined) return "antigravity";
   if (DIRECT_FORMATS.has(fmt)) return fmt;
-  if (call.turn_id !== undefined || hasAnyEnv(env, CODEX_ENV)) return "codex";
-  if (isClaudePayload(call) || hasAnyEnv(env, CLAUDE_ENV)) return "claude-code";
+  // The payload names the agent. The environment only hints: a person with separate config folders
+  // has both CODEX_HOME and CLAUDE_CONFIG_DIR set for every agent they start.
+  if (call.turn_id !== undefined) return "codex";
+  if (isClaudePayload(call)) return "claude-code";
+  if (hasAnyEnv(env, CODEX_ENV)) return "codex";
+  if (hasAnyEnv(env, CLAUDE_ENV)) return "claude-code";
   return "unknown";
 }
 
