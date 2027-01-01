@@ -178,6 +178,17 @@ const HARNESSES: Harness[] = [
       "Drop the flag: Grok Build then asks before each tool, and `--allow <RULE>` pre-approves only what it needs.",
   },
   {
+    // https://github.com/google-antigravity/antigravity-cli CHANGELOG.md — with
+    // `--dangerously-skip-permissions`, "commands on the system command denylist are blocked
+    // instead of approved automatically, while every other command still runs without asking".
+    // `--mode auto` is not listed: it needs the terminal sandbox (antigravity.google/docs/cli/reference).
+    agent: "agy",
+    flags: ["--dangerously-skip-permissions"],
+    options: [],
+    together: [],
+    approvalsOn: "Drop the flag: Antigravity then asks before each tool its settings do not allow.",
+  },
+  {
     // pingdotgg/t3code 0.1.13 (read as data): `t3 thread start` calls the server's
     // `t3_thread_launch`, `t3 thread send` its `t3_thread_send` (apps/server/src/cli/thread.ts);
     // `t3 workflow start|resume` runs durable workflows (cli/workflow.ts). None takes a permission
@@ -222,6 +233,7 @@ const CLIS = new Map<string, string>([
   ["@opencode/cli", "opencode"],
   ["opencode-ai", "opencode"],
   ["grok", "grok"],
+  ["agy", "agy"],
   ["t3", "t3"],
 ]);
 
