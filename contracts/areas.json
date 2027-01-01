@@ -280,6 +280,7 @@
         "src/baseline.ts",
         "src/check-code-guardrails.ts",
         "src/check-design.ts",
+        "src/design-tags.ts",
         "src/check-standards-platform.ts",
         "src/check-standards-specific.ts",
         "src/check-standards.ts",
