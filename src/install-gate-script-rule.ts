@@ -80,6 +80,7 @@ export const SCRIPT_RULE: Record<RefusalClass, "refuse" | "warn"> = {
   "changes kit's trail": "refuse",
   "changes the gate's own wiring": "refuse",
   "changes who must approve": "refuse",
+  "gate-fire proof": "refuse",
   // A package triage said no to, or a skills folder filled; what kit could not triage is `unread`.
   "untriaged code": "refuse",
   // `[policy].untriaged_scripts = "deny"`: the project's own setting.

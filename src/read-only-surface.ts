@@ -104,6 +104,7 @@ export const WRITE_SURFACE: readonly WriteSurfaceEntry[] = [
   { command: "rig", subcommands: ["ingest", "adjudicate", "plant"], operation: "rig-write" },
   { command: "escalate", operation: "escalate" },
   { command: "fix", operation: "fix" },
+  { command: "gate-test", subcommands: [null, "issue", "verify"], operation: "gate-test" },
   { command: "guard", subcommand: "install", operation: "guard-install" },
   { command: "guard", subcommand: "uninstall", operation: "guard-uninstall" },
   { command: "heal", unlessFlags: ["--dry-run"], operation: "heal" },

@@ -21,6 +21,12 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "review gate":
     "Read-only, deterministic verdict on one pull request: kit review gate --pr <n> [--repo owner/name] [--json]. Prints approve (exit 0), owner (3: protected path, wide module or over 1500 lines), hold (4: failed checks or red main), pending (5) or incomplete (6: a read failed; never approves), with the reasons and the exact head SHA; appends one audit row. Reads GitHub, not the agent, so it is harness-neutral. Never posts. Token: GITHUB_TOKEN or GH_TOKEN, none for public repos",
   "check verify-attestation": "Verify a signed .kit-check-attestation.json receipt",
+  "gate-test issue":
+    "Mint a one-time code and print the harmless `kit gate-test fire <code>` command to run inside your agent session [--ttl <sec>] [--json]",
+  "gate-test fire":
+    "Harmless gate-fire probe carrying a one-time code; gate-bash always refuses and records it. If this command executes, the gate did not fire (records did-not-fire and exits non-zero)",
+  "gate-test verify":
+    "Verify a recorded gate-bash refusal for an issued, unexpired, unused one-time code (consumes the code on success; never infers proof from configuration) [--json]",
   "check verify-vercel-token": "Verify an environment-provided Vercel token",
   "check compare":
     "Diff two `kit check --json` runs — what changed, with lost coverage ranked above a regression",
