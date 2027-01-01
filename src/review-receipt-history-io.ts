@@ -2,14 +2,14 @@
 import { closeSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { tryReadProtectedAuditAnchorKey } from "./audit-anchor.js";
-import { readPinnedEd25519FingerprintSync } from "./check-attestation.js";
 import {
   appendReceiptHistory,
   decodeReceiptUtf8,
   MAX_RECEIPT_BYTES,
   openReceiptForRead,
 } from "./review-receipt-files.js";
-import { verifyReviewReceipt, type SignedReviewReceipt } from "./review-receipt.js";
+import { ownReceiptVerifier } from "./review-receipt-own-keys.js";
+import type { SignedReviewReceipt } from "./review-receipt.js";
 import { assertReviewWritable } from "./review-receipt-write-guard.js";
 
 export const REVIEW_RECEIPT_HISTORY_FILE = ".kit-review-receipt-history.jsonl";
@@ -54,10 +54,6 @@ export function readReceipt(path: string): string | null {
   }
 }
 
-function historyKeyDir(): string | undefined {
-  return process.env.KIT_IDENTITY_DIR || process.env.KIT_AUDIT_ANCHOR_DIR || undefined;
-}
-
 export function countFailedReviewReceipts(
   receipts: SignedReviewReceipt[],
   key: Buffer | null,
@@ -66,13 +62,10 @@ export function countFailedReviewReceipts(
 ): number {
   const failures = new Set<string>();
   const runs = new Map<string, string>();
-  const pinnedFingerprint = readPinnedEd25519FingerprintSync(historyKeyDir());
+  const verify = ownReceiptVerifier(key);
   for (const receipt of receipts) {
     if (!/^[a-f0-9]{40}$/.test(receipt.head)) throw new Error("invalid receipt history head");
-    const verdict = verifyReviewReceipt(receipt, key, receipt.head, {
-      allowLegacy: true,
-      pinnedFingerprint,
-    });
+    const verdict = verify(receipt, { allowLegacy: true });
     if (!verdict.ok) throw new Error(`invalid receipt history signature: ${verdict.reason}`);
     if ((receipt.schema as string) === "kit-pr-review-receipt/v3") {
       const previous = runs.get(receipt.run_id);
@@ -210,17 +203,10 @@ export function readHistory(root: string, key: Buffer, lockDir?: string): Signed
   }
   if (content === null) throw new Error("review receipt history is too large");
   const receipts = parseHistory(content, path, lockDir);
-  const pinnedFingerprint = readPinnedEd25519FingerprintSync(historyKeyDir());
+  const verify = ownReceiptVerifier(key);
   try {
     for (const entry of receipts) {
-      if (
-        !verifyReviewReceipt(entry, key, entry.head, {
-          allowLegacy: true,
-          pinnedFingerprint,
-        }).ok
-      ) {
-        throw new Error("invalid history signature");
-      }
+      if (!verify(entry, { allowLegacy: true }).ok) throw new Error("invalid history signature");
     }
   } catch (error) {
     throw new Error(`${historyGuidance(path, lockDir)} Invalid history entry.`, { cause: error });
