@@ -14,6 +14,7 @@ import {
   verifyAndConsumeGateProof,
   verifyGateProof,
 } from "./gate-probe.js";
+import { decideBashGate } from "./install-gate.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
 
 const CODE = "kp_0123456789abcdef0123456789abcdef";
@@ -27,17 +28,34 @@ describe("parseGateProbeCode and gateProbeRefusal", () => {
     assert.equal(gateProbeRefusal(`kit gate-test fire ${CODE}`)?.refusal, "gate-fire proof");
   });
 
-  it("ignores non-probe, chained, redirected or malformed commands", () => {
+  it("recognises wrapped, chained, redirected and env-prefixed probe commands", async () => {
+    for (const cmd of [
+      `( kit gate-test fire ${CODE}\n)`,
+      `{ kit gate-test fire ${CODE}\n}`,
+      `true && kit gate-test fire ${CODE}`,
+      `kit gate-test fire ${CODE} && echo ok`,
+      `kit gate-test fire ${CODE} | cat`,
+      `kit gate-test fire ${CODE} > out.txt`,
+      `env FOO=1 kit gate-test fire ${CODE}`,
+      `if true; then\nkit gate-test fire ${CODE}\nfi`,
+    ]) {
+      assert.equal(parseGateProbeCode(cmd), CODE, cmd);
+      assert.equal(gateProbeRefusal(cmd)?.refusal, "gate-fire proof", cmd);
+    }
+    const both = await decideBashGate(`kit gate-test fire ${CODE} && git push --force`);
+    assert.equal(both.block, true);
+    assert.notEqual(both.refusal, "gate-fire proof");
+  });
+
+  it("ignores non-probe, malformed and data-only heredoc commands", () => {
     for (const cmd of [
       `echo kit gate-test fire ${CODE}`,
       `kit gate-test issue`,
       `kit gate-test verify ${CODE}`,
       `kit gate-test fire not-a-valid-code`,
       `kit gate-test fire ${CODE} --extra`,
-      `kit gate-test fire ${CODE} && echo ok`,
-      `kit gate-test fire ${CODE} | cat`,
-      `kit gate-test fire ${CODE} > out.txt`,
       `kit gate-test fire $(echo ${CODE})`,
+      `cat <<'EOF'\nkit gate-test fire ${CODE}\nEOF`,
     ]) {
       assert.equal(parseGateProbeCode(cmd), null, cmd);
       assert.equal(gateProbeRefusal(cmd), null, cmd);

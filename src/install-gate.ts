@@ -1243,14 +1243,14 @@ async function policyOf(
   cwd?: string,
 ): Promise<Refusal | null> {
   return (
-    gateProbeRefusal(command) ??
     nestingRefusal(heredocs) ??
     policyRefusal(command, heredocs, cwd) ??
     machineRefusal(heredocs, command) ??
     refusalOf(nestedAgentRefusal(heredocs), "nested agent with approvals off") ??
     orcaApprovalRefusal(heredocs) ??
     leavingRefusal(command, heredocs) ??
-    (await remotePinRefusal(heredocs, cwd))
+    (await remotePinRefusal(heredocs, cwd)) ??
+    gateProbeRefusal(heredocs)
   );
 }
 

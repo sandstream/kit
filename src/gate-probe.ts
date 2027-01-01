@@ -9,6 +9,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } fro
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { claudeConfigHome, type HarnessEnv } from "./claude-config-home.js";
+import { splitHeredocs } from "./install-gate-heredoc.js";
 import { kitArguments } from "./install-gate-kit-run.js";
 import type { Refusal } from "./install-gate-next-step.js";
 import {
@@ -17,13 +18,14 @@ import {
   shellWordValue,
   stripRedirections,
 } from "./install-gate-words.js";
+import { unwrapCommandWrappers } from "./install-gate-wrappers.js";
 import { secureFile } from "./utils/secure-perms.js";
 
 export const GATE_PROBE_CODE_RE = /^kp_[0-9a-f]{32}$/;
 const DEFAULT_TTL_SEC = 600;
 const MIN_TTL_SEC = 5;
 const MAX_TTL_SEC = 3600;
-const FORBIDDEN_SHELL_CHARS = /[|&;<>`\n\r]|\$\(/;
+const MENTIONED = /gate-test/i;
 
 export type ProbeHarness =
   "claude-code" | "codex" | "antigravity" | "cursor" | "cline" | "gemini" | "copilot" | "unknown";
@@ -92,22 +94,46 @@ function nonEmptyEnv(env: HarnessEnv, key: string): string {
   return typeof raw === "string" ? raw.trim() : "";
 }
 
-/** Extract the one-time code if and only if `command` is kit's exact `gate-test fire <code>`. */
-export function parseGateProbeCode(command: string): string | null {
-  if (!command || FORBIDDEN_SHELL_CHARS.test(command)) return null;
-  if (shellSegments(command).length !== 1) return null;
-  const rawWords = shellWords(command);
-  if (rawWords.length < 3 || stripRedirections(rawWords).length !== rawWords.length) return null;
+function probeCodeInSegment(segment: string): string | null {
+  const rawWords = stripRedirections(shellWords(segment));
+  if (rawWords.length < 3) return null;
   const words = rawWords.map((w) => shellWordValue(w));
-  const args = kitArguments(words);
+  let start = 0;
+  while (start < words.length && /^[A-Za-z_]\w*=/.test(words[start]!)) start++;
+  const { argv, unverifiable } = unwrapCommandWrappers(words.slice(start));
+  if (unverifiable.length > 0) return null;
+  const args = kitArguments(argv);
   if (!args || args.length !== 3) return null;
   if (args[0] !== "gate-test" || args[1] !== "fire") return null;
   return GATE_PROBE_CODE_RE.test(args[2]!) ? args[2]! : null;
 }
 
+function probeCodeInTexts(texts: readonly string[]): string | null {
+  if (!texts.some((text) => MENTIONED.test(text.replace(/["'\\]/g, "")))) return null;
+  for (const text of texts) {
+    for (const segment of shellSegments(text)) {
+      const code = probeCodeInSegment(segment);
+      if (code) return code;
+    }
+  }
+  return null;
+}
+
+/** Extract the one-time code if `command` invokes kit's exact `gate-test fire <code>`. */
+export function parseGateProbeCode(command: string): string | null {
+  if (!command) return null;
+  const heredocs = splitHeredocs(command);
+  return probeCodeInTexts([heredocs.command, ...heredocs.expansions]);
+}
+
 /** Refusal for kit's exact gate-fire test command, or null for every other command. Pure. */
-export function gateProbeRefusal(command: string): Refusal | null {
-  const code = parseGateProbeCode(command);
+export function gateProbeRefusal(
+  input: string | { command: string; expansions: string[] },
+): Refusal | null {
+  const code =
+    typeof input === "string"
+      ? parseGateProbeCode(input)
+      : probeCodeInTexts([input.command, ...input.expansions]);
   if (!code) return null;
   return {
     reason: `gate-fire test command (${code}): refused by gate-bash to prove this hook is active`,
@@ -256,8 +282,11 @@ export async function recordGateProbeRefusalFromGate(
   command: string,
   format: string,
   payload: unknown,
+  reason?: string,
 ): Promise<void> {
-  const code = parseGateProbeCode(command);
+  const code =
+    parseGateProbeCode(command) ??
+    (reason ? (/\((kp_[0-9a-f]{32})\)/.exec(reason)?.[1] ?? null) : null);
   if (!code) return;
   let kitVersion = "unknown";
   try {

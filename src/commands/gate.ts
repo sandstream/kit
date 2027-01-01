@@ -547,7 +547,7 @@ async function denyCommand(
 ): Promise<true> {
   if (refusal === "gate-fire proof" && command) {
     const { recordGateProbeRefusalFromGate } = await import("../gate-probe.js");
-    await recordGateProbeRefusalFromGate(command, gateFormat(), payload);
+    await recordGateProbeRefusalFromGate(command, gateFormat(), payload, reason);
   }
   await auditGateDeny("gate-bash", reason, payload);
   if (stdoutDeny(`kit install-gate: ${withNextStep(reason, refusal, ". ")}`)) return true;
