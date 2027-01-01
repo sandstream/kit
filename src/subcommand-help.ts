@@ -31,6 +31,10 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "Verify a recorded gate-bash refusal for an issued, unexpired, unused one-time code (consumes the code on success; never infers proof from configuration) [--json]",
   "gate-test status":
     "Show per-agent and per-program gate-fire proof overview with staleness (kit version, hook file, settings folder, 7-day age); never reports works without a recorded refusal [--json]",
+  "proof publish":
+    "Write a sanitized, Ed25519-signed bundle of this project's PR receipt and gate-fire proofs to a local company folder (--dir <folder> or KIT_PROOF_DIR); no secrets, no command text, no network [--receipt <path>] [--json]",
+  "proof overview":
+    "Read a local company proof folder offline and list computers, projects, last proof, receipt status (missing/stale/unverifiable/valid) and gaps (--dir <folder> or KIT_PROOF_DIR) [--key <pem|fp|file>] [--max-age-days <n>] [--json]",
   "check verify-vercel-token": "Verify an environment-provided Vercel token",
   "check compare":
     "Diff two `kit check --json` runs — what changed, with lost coverage ranked above a regression",

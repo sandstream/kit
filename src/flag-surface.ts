@@ -451,6 +451,7 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
   posture: ["--json"],
   "pr-worker": ["--dry-run", "--json"],
   profile: ["--gate", "--json", "--key", "--out"],
+  proof: ["--dir", "--json", "--key", "--max-age-days", "--receipt"],
   "prove-fix": ["--base", "--cmd", "--json", "--test"],
   review: [
     "--acknowledge-unknown",
@@ -708,6 +709,5 @@ export const COMMAND_FLAGS: Record<string, readonly string[]> = {
  * Return accepted flags, or null when the command has no table entry.
  * The dispatcher skips absent entries. The self-audit reports that gap.
  */
-export function flagsForCommand(verb: string): readonly string[] | null {
-  return Object.hasOwn(COMMAND_FLAGS, verb) ? COMMAND_FLAGS[verb] : null;
-}
+export const flagsForCommand = (verb: string): readonly string[] | null =>
+  Object.hasOwn(COMMAND_FLAGS, verb) ? COMMAND_FLAGS[verb] : null;
