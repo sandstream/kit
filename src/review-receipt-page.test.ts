@@ -111,4 +111,25 @@ describe("renderReviewReceiptPage (step 2c)", () => {
       rmTemp(dir);
     }
   });
+
+  it("says first when the review was interrupted or only the gate ran, in both languages", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kit-receipt-page-run-"));
+    try {
+      const clean = { ...sampleSignedReceipt(dir), not_checked: [] };
+      const broken = { ...clean, run_status: "interrupted" as const, gate_only: true };
+      for (const format of ["md", "html"] as const) {
+        const en = renderReviewReceiptPage(broken, { lang: "en", format });
+        assert.match(en, /review was interrupted[\s\S]*Only kit(?:'|&#39;)s own gate ran/);
+        assert.doesNotMatch(en, /No gaps were recorded/);
+        const sv = renderReviewReceiptPage(broken, { lang: "sv", format });
+        assert.ok(sv.includes(SV_RECEIPT_PAGE_COPY.interrupted));
+        assert.ok(sv.includes(SV_RECEIPT_PAGE_COPY.gateOnly));
+        const fine = renderReviewReceiptPage(clean, { lang: "en", format });
+        assert.match(fine, /No gaps were recorded/);
+        assert.doesNotMatch(fine, /interrupted/);
+      }
+    } finally {
+      rmTemp(dir);
+    }
+  });
 });

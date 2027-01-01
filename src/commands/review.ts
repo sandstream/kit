@@ -518,6 +518,7 @@ async function renderJsonReview(
           name: f.name,
           status: f.status,
           detail: redactSecrets(f.detail),
+          didNotRun: f.didNotRun === true || f.scanIncomplete === true,
         })),
       );
       const { path, receipt } = await writeReviewReceipt(cwd, gate, {

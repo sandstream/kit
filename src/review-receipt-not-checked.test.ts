@@ -1,11 +1,20 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { issueGateProbe, readGateProbeRecords, recordGateProbeRefusal } from "./gate-probe.js";
-import { buildNotCheckedList, detectExpectedPlatforms } from "./review-receipt-not-checked.js";
+import { buildNotCheckedList } from "./review-receipt-not-checked.js";
+import type { CiJob } from "./review-receipt-platforms.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+
+const job = (label: string, platform: NodeJS.Platform): CiJob => ({
+  label,
+  checkName: new RegExp(`^${label}`),
+  platforms: [platform],
+  onPullRequests: true,
+});
+const CI_JOBS = [job("linux", "linux"), job("macos", "darwin"), job("windows", "win32")];
 
 describe("buildNotCheckedList (step 2b)", () => {
   it("produces all five gaps automatically from facts without a person writing them", () => {
@@ -39,9 +48,11 @@ describe("buildNotCheckedList (step 2b)", () => {
           { stage: "adr", name: "adr", status: "skip", detail: "no enforced ADRs" },
         ],
         localPlatform: "darwin",
-        expectedPlatforms: ["linux", "darwin", "win32"],
+        ciJobs: CI_JOBS,
         gateProofs: readGateProbeRecords(proofFile),
         folder: dir,
+        home: dir,
+        env: {},
         kitVersion: "7.16.0",
         // 8 days later -> proof is stale!
         nowMs: t0 + 8 * 86_400_000,
@@ -87,9 +98,11 @@ describe("buildNotCheckedList: clean, unobservable and workflows (step 2b)", () 
         ],
         localChecks: [{ stage: "check", name: "semgrep", status: "pass", detail: "0 findings" }],
         localPlatform: "darwin",
-        expectedPlatforms: ["linux", "darwin", "win32"],
+        ciJobs: CI_JOBS,
         gateProofs: readGateProbeRecords(proofFile),
         folder: dir,
+        home: dir,
+        env: {},
         kitVersion: "7.16.0",
         nowMs: t0 + 2 * 86_400_000,
         reviews: [{ author: "bob", state: "APPROVED" }],
@@ -103,18 +116,6 @@ describe("buildNotCheckedList: clean, unobservable and workflows (step 2b)", () 
       assert.ok(unobservable.some((i) => i.category === "missing-tools"));
       assert.ok(unobservable.some((i) => i.category === "gate-without-fresh-proof"));
       assert.ok(unobservable.some((i) => i.category === "no-human-review"));
-    } finally {
-      rmTemp(dir);
-    }
-  });
-
-  it("detects expected OS platforms from .github/workflows", () => {
-    const dir = mkdtempSync(join(tmpdir(), "kit-nc-wf-"));
-    try {
-      mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
-      writeFileSync(join(dir, ".github", "workflows", "ci.yml"), "runs-on: ubuntu-latest\n");
-      writeFileSync(join(dir, ".github", "workflows", "win.yml"), "runs-on: windows-latest\n");
-      assert.deepEqual(detectExpectedPlatforms(dir), ["linux", "win32"]);
     } finally {
       rmTemp(dir);
     }
