@@ -114,9 +114,10 @@ function lineReader(text: string): (offset: number) => number {
   };
 }
 
-/** A string or dollar-quoted body as written; a comment is still dropped. */
-function quotedText(text: string, i: number, skip: Skip): string {
-  return text[i] === SQ || text[i] === "$" ? text.slice(i, skip.end) : skip.keep;
+/** With `keepQuoted`, a string or dollar-quoted body stays as written. A comment is still dropped. */
+function textToKeep(text: string, i: number, skip: Skip, keepQuoted = false): string {
+  const quoted = text[i] === SQ || text[i] === "$";
+  return keepQuoted && quoted ? text.slice(i, skip.end) : skip.keep;
 }
 
 export function splitStatements(
@@ -137,7 +138,7 @@ export function splitStatements(
     const skip = skipSpecial(text, i);
     if (skip) {
       if (skip.keep !== " ") line ??= lineAt(i);
-      current += options.keepQuoted ? quotedText(text, i, skip) : skip.keep;
+      current += textToKeep(text, i, skip, options.keepQuoted);
       i = skip.end;
       unterminated ||= skip.unterminated === true;
     } else if (text[i] === ";") {
