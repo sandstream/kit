@@ -114,7 +114,11 @@ function lineReader(text: string): (offset: number) => number {
   };
 }
 
-export function splitStatements(text: string): {
+export function splitStatements(
+  text: string,
+  /** Keep the content of strings and dollar-quoted bodies in the statement text. */
+  options: { keepQuoted?: boolean } = {},
+): {
   statements: SqlStatement[];
   unterminated: boolean;
 } {
@@ -128,7 +132,8 @@ export function splitStatements(text: string): {
     const skip = skipSpecial(text, i);
     if (skip) {
       if (skip.keep !== " ") line ??= lineAt(i);
-      current += skip.keep;
+      const quoted = text[i] === SQ || text[i] === "$";
+      current += options.keepQuoted && quoted ? text.slice(i, skip.end) : skip.keep;
       i = skip.end;
       unterminated ||= skip.unterminated === true;
     } else if (text[i] === ";") {
