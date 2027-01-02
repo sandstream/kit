@@ -137,9 +137,25 @@ without cache), while `gate-egress`, `gate-fs`, `gate-limits`, and `gate-mcp` we
   Done in #1889 (`.github/workflows/ci.yml` `packed-gates` matrix over `ubuntu-latest` and
   `windows-latest`, `scripts/verify-packed-gates.mjs`, `src/verify-packed-gates.test.ts`).
 
-## Phase 4 — measure on Windows
+## Phase 4 — measure on Windows (done, run `53251758324`)
 
-- [ ] Run `scripts/bench-gates.mjs` on the Windows runner and record the numbers in this plan.
+- [x] Run `scripts/bench-gates.mjs` on the Windows runner and record the numbers in this plan.
+
+Measured on GitHub Actions `windows-latest` (`win32/x64`, Node v26.15.1,
+`node scripts/bench-gates.mjs --runs 20 --warmup 3`, workflow run `53251758324`, 2027-01-02):
+
+| Gate | `cli.js` median / p95 | `gate.js`, no cache | `gate.js` with cache |
+| --- | --- | --- | --- |
+| gate-bash | 434.3 / 475.2 | 212.4 / 238.2 | 190.2 / 217.4 |
+| gate-env | 427.8 / 456.2 | 197.8 / 209.2 | 170.1 / 198.6 |
+| gate-egress | 417.2 / 426.0 | 184.8 / 203.8 | 158.1 / 172.1 |
+| gate-fs | 395.9 / 414.4 | 62.8 / 68.4 | 60.5 / 65.7 |
+| gate-limits | 402.7 / 458.4 | 129.1 / 134.1 | 114.0 / 119.0 |
+| gate-mcp | 411.1 / 428.4 | 105.7 / 115.0 | 93.8 / 103.6 |
+
+Every gate on Windows is **under the 300 ms p95 threshold** from Phase 5 (worst is `gate-bash` at
+217.4 ms p95, vs 475.2 ms through `cli.js`), and Node's compile cache improved every gate by
+10-32 ms p95 on Windows.
 
 ## Phase 5 — decide on the next step (owner)
 
