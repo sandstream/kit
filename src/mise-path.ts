@@ -14,7 +14,7 @@
  * shell profile, which needs its own consent design, so the claim is corrected rather than
  * the feature quietly invented.
  */
-import { readFileSync, writeFileSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix } from "node:path";
 
@@ -43,7 +43,12 @@ export function profileNeedsActivation(content: string, shimsDir: string): boole
 
 /** Append the activation line to a shell profile if absent. Returns what it did. */
 export function ensureMiseActivation(profilePath: string, shimsDir: string): "added" | "already" {
-  const existing = existsSync(profilePath) ? readFileSync(profilePath, "utf8") : "";
+  let existing = "";
+  try {
+    existing = readFileSync(profilePath, "utf8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+  }
   if (!profileNeedsActivation(existing, shimsDir)) return "already";
   const block = `\n# kit: put mise's shims on PATH so its tools resolve in every shell\n${activationLine(shimsDir)}\n`;
   writeFileSync(profilePath, existing + block);

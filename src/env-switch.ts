@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, access } from "node:fs/promises";
+import { readFile, writeFile, mkdir } from "node:fs/promises";
 import { resolve, dirname } from "node:path";
 import { appendAuditEventDirect } from "./audit.js";
 
@@ -25,7 +25,6 @@ export interface ActiveEnvState {
 export async function readActiveEnv(cwd: string = process.cwd()): Promise<ActiveEnvState | null> {
   const path = resolve(cwd, ACTIVE_ENV_FILE);
   try {
-    await access(path);
     const text = await readFile(path, "utf-8");
     const parsed = JSON.parse(text) as Partial<ActiveEnvState>;
     if (!parsed.env || !KNOWN_ENVS.includes(parsed.env as kitEnv)) {
