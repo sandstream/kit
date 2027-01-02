@@ -66,15 +66,15 @@ Done in #688 (image reports Node 22.23.4, built and run). Dependabot closed #627
 - [x] Confirm the Docker workflow's build, scan and smoke steps pass, and record the image's `NODE_VERSION`.
 - [x] Decide npm 12 for the image in the same PR. The image pins `npm@11.21.1`, the latest 11.x; npm 12.2.1's `engines` (`^22.22.2 || ^24.15.0 || >=26.0.0`) allow both 22 and 26, so the only question is the major change, not the runtime.
 
-## Phase 4: kit check, frozen base image
+## Phase 4: kit check, frozen base image (done)
 
-- [ ] A pure check: a Dockerfile `FROM <image>@sha256:<digest>` with no `docker` ecosystem in `.github/dependabot.yml` and no Renovate config is a **warn**: _"pinned by digest and nothing updates it, so security patches to the base image never arrive"_.
-- [ ] Wire it where kit already reads Dockerfiles for the container gate. Fixtures:
+- [x] A pure check: a Dockerfile `FROM <image>@sha256:<digest>` with no `docker` ecosystem in `.github/dependabot.yml` and no Renovate config is a **warn**: _"pinned by digest and nothing updates it, so security patches to the base image never arrive"_.
+- [x] Wire it where kit already reads Dockerfiles for the container gate. Fixtures:
   - digest pin plus no updater (warn);
   - digest pin plus `docker` in Dependabot (pass);
   - tag pin (left to the existing tag rule);
   - multi-stage files.
-- [ ] Prove it on a copy of this repository at the commit before Phase 1, where it must fire.
+- [x] Prove it on a copy of this repository at the commit before Phase 1, where it must fire.
 
 ## Phase 5: kit check, Node policy rows
 

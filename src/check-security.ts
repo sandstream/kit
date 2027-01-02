@@ -37,6 +37,7 @@ import {
 import { findDockerfiles, findIacFiles } from "./check-iac-detect.js";
 import { checkNotebookPipPins, type UnpinnedNotebookPip } from "./check-ipynb-pip.js";
 import { checkApkFloors } from "./check-apk-floors.js";
+import { checkFrozenBaseImages } from "./check-frozen-base-image.js";
 import {
   collectSourceEvidence,
   reportedFindingLabels,
@@ -2412,6 +2413,7 @@ async function runPrimarySecurityChecks(
           checkPinnedVersions(root),
           checkTrivy(root),
           checkApkFloors(root),
+          checkFrozenBaseImages(root),
           checkLicenses(root),
           checkBrowserScripts(root),
           checkTrivyConfig(root),
