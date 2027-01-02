@@ -25,6 +25,9 @@
  * Supabase anyone can sign up, so on most apps that is close to public. It warns, and fails only
  * when the table has a personal-looking column, by the same column rule as the anon row. A table
  * anon can already read is left to the anon row if it covers the same personal columns.
+ *
+ * A Supabase project gets a third row from the same read: `customer-writable plan columns`, in
+ * check-plan-write.ts.
  */
 
 import { constants } from "node:fs";
@@ -49,7 +52,9 @@ import {
   SIGNED_IN_ACCESS_CHECK,
   signedInResult,
 } from "./check-signed-in-access.js";
+import { planWriteResult } from "./check-plan-write.js";
 import { sanitizeDisplayText } from "./display-text.js";
+import { parsePolicy, type SqlPolicy } from "./policy-sql.js";
 import {
   collectSourceEvidence,
   reportedSourcePosition,
@@ -118,42 +123,18 @@ function addColumns(state: State, table: string, cols: string[]): void {
   state.tables.set(table, set);
 }
 
-const POLICY_HEAD_RE = /^create\s+policy\s+(\x22[^\x22]+\x22|\S+)\s+on\s+(\S+)([\s\S]*)$/i;
-const POLICY_CMD_RE = /\bfor\s+(all|select|insert|update|delete)\b/i;
-const POLICY_TO_RE = /\bto\s+([\w\x22,\s]+?)(?=\s+(using|with\s+check)\b|$)/i;
-const POLICY_USING_RE = /\busing\s*\(/i;
-
-/** The text inside the parentheses after USING, found by counting depth, or undefined. */
-function usingExpression(rest: string): string | undefined {
-  const m = POLICY_USING_RE.exec(rest);
-  if (!m) return undefined;
-  const start = m.index + m[0].length;
-  let depth = 1;
-  for (let i = start; i < rest.length; i++) {
-    if (rest[i] === "(") depth++;
-    if (rest[i] === ")" && --depth === 0) return rest.slice(start, i);
-  }
-  return undefined;
-}
-
 /** The roles a permissive select-or-all policy with USING (true) opens every row to, else none. */
-function rolesOpenedToAllRows(rest: string): string[] {
-  if (/\bas\s+restrictive\b/i.test(rest)) return [];
-  const cmd = (rest.match(POLICY_CMD_RE)?.[1] ?? "all").toLowerCase();
-  if (cmd !== "all" && cmd !== "select") return [];
-  // Not named `using`: a contextual keyword that some parsers read as a declaration.
-  const condition = usingExpression(rest);
-  if (condition === undefined || !isOpenExpression(condition)) return [];
-  return rolesOf(rest.match(POLICY_TO_RE)?.[1]);
+function rolesOpenedToAllRows(policy: SqlPolicy): string[] {
+  if (policy.restrictive || (policy.command !== "all" && policy.command !== "select")) return [];
+  return policy.using !== undefined && isOpenExpression(policy.using) ? policy.roles : [];
 }
 
 function applyPolicy(state: State, stmt: string, location: SqlLocation): void {
-  const head = stmt.match(POLICY_HEAD_RE);
-  if (!head) return;
-  const table = normTable(head[2]);
-  const roles = rolesOpenedToAllRows(head[3]);
-  state.policies.set(policyKey(table, head[1]), {
-    table,
+  const policy = parsePolicy(stmt);
+  if (!policy) return;
+  const roles = rolesOpenedToAllRows(policy);
+  state.policies.set(policyKey(policy.table, policy.name), {
+    table: policy.table,
     open: roles.some((r) => ANON_ROLES.has(r)),
     signedIn: roles.includes("authenticated"),
     location,
@@ -444,10 +425,10 @@ export async function checkAnonAccess(root: string): Promise<SecurityCheckResult
   return (await checkDatabaseAccess(root))[0];
 }
 
-/** Return both exposure rows from one read of the SQL files. */
+/** Return the exposure rows from one read of the SQL files. The third is for Supabase projects. */
 export async function checkDatabaseAccess(
   root: string,
-): Promise<[SecurityCheckResult, SecurityCheckResult]> {
+): Promise<[SecurityCheckResult, SecurityCheckResult, ...SecurityCheckResult[]]> {
   const both = (r: Omit<SecurityCheckResult, "category" | "name">) =>
     [ANON_ACCESS_CHECK, SIGNED_IN_ACCESS_CHECK].map((name) => ({
       ...r,
@@ -468,7 +449,8 @@ export async function checkDatabaseAccess(
       detail: "no SQL files in the project, nothing to read policies from",
     });
   }
-  const analysis = analyzeAnonAccess(sources, { supabase: await isSupabaseProject(root) });
+  const supabase = await isSupabaseProject(root);
+  const analysis = analyzeAnonAccess(sources, { supabase });
   const count = `${sources.length} SQL file${sources.length === 1 ? "" : "s"}`;
   const declared = await loadPublicTables(root, normTable);
   const parseGap = analysis.incomplete.length
@@ -478,6 +460,7 @@ export async function checkDatabaseAccess(
   return [
     withIncompleteNote(resultFor(analysis.readable, count, declared), gap),
     withIncompleteNote(signedInResult(analysis.signedIn, count, declared), gap),
+    ...(supabase ? [withIncompleteNote(planWriteResult(sources, count), gap)] : []),
   ];
 }
 
