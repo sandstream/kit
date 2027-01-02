@@ -41,6 +41,7 @@ describe("analyzePlanWrites", () => {
     for (const condition of [
       "auth.role() = 'service_role'",
       "(is_superadmin())",
+      "((is_superadmin()) and (true))",
       "exists (select 1 from roles where role = 'super_admin' or role = 'x')",
       "false",
     ])
@@ -66,7 +67,9 @@ describe("analyzePlanWrites", () => {
       "alter policy own_org on organizations with check (subscription_plan = 'free');";
     assert.deepEqual(found(ORGS, ADMIN, altered), []);
   });
+});
 
+describe("analyzePlanWrites: what protects a column", () => {
   it("accepts a BEFORE trigger that refuses or restores the column", () => {
     assert.deepEqual(found(ORGS, ADMIN, guard(RAISE)), []);
     assert.deepEqual(

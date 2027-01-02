@@ -157,34 +157,32 @@ function applyStatement(state: State, plain: string, full: string, location: Sql
   else state.privileges.apply(plain, state.tables.keys());
 }
 
-/** Split at each OR outside brackets and strings, after dropping brackets around the whole text. */
-function alternatives(expression: string): string[] {
-  const parts: string[] = [];
+const TOKEN_RE = /'(?:[^']|'')*'|[()]|\bor\b|[^()']+?(?=\bor\b|[()']|$)/gi;
+const STEP: Record<string, number> = { "(": 1, ")": -1 };
+
+/** Split at each OR outside brackets and strings. */
+function splitAtOr(expression: string): string[] {
+  const parts = [""];
   let depth = 0;
-  let current = "";
-  for (const token of expression.match(/'(?:[^']|'')*'|[()]|\bor\b|[^()']+?(?=\bor\b|[()']|$)/gi) ??
-    []) {
-    if (token === "(") depth++;
-    if (token === ")") depth--;
-    if (depth === 0 && /^or$/i.test(token)) {
-      parts.push(current);
-      current = "";
-    } else current += token;
+  for (const token of expression.match(TOKEN_RE) ?? []) {
+    depth += STEP[token] ?? 0;
+    if (depth === 0 && /^or$/i.test(token)) parts.push("");
+    else parts[parts.length - 1] += token;
   }
-  parts.push(current);
-  const only = parts[0].trim();
-  const wrapped = parts.length === 1 && /^\([\s\S]*\)$/.test(only);
-  // `(a) and (b)` also starts and ends with a bracket; removing them leaves an unbalanced text.
-  return wrapped && balanced(only.slice(1, -1)) ? alternatives(only.slice(1, -1)) : parts;
+  return parts;
 }
 
+/** False for `a) and (b`, which is what is left of `(a) and (b)` without its outer brackets. */
 function balanced(text: string): boolean {
   let depth = 0;
-  for (const ch of text.replace(/'(?:[^']|'')*'/g, "")) {
-    if (ch === "(") depth++;
-    if (ch === ")" && --depth < 0) return false;
-  }
-  return depth === 0;
+  return (text.match(TOKEN_RE) ?? []).every((token) => (depth += STEP[token] ?? 0) >= 0);
+}
+
+/** The ways to meet a condition: its top-level OR parts, without brackets around the whole text. */
+function alternatives(expression: string): string[] {
+  const parts = splitAtOr(expression);
+  const inner = parts.length === 1 ? parts[0].trim().match(/^\(([\s\S]*)\)$/)?.[1] : undefined;
+  return inner !== undefined && balanced(inner) ? alternatives(inner) : parts;
 }
 
 const NOT_A_CUSTOMER = /service_role|super_?admin|platform_?admin|^\W*false\W*$/i;

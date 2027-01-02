@@ -114,6 +114,11 @@ function lineReader(text: string): (offset: number) => number {
   };
 }
 
+/** A string or dollar-quoted body as written; a comment is still dropped. */
+function quotedText(text: string, i: number, skip: Skip): string {
+  return text[i] === SQ || text[i] === "$" ? text.slice(i, skip.end) : skip.keep;
+}
+
 export function splitStatements(
   text: string,
   /** Keep the content of strings and dollar-quoted bodies in the statement text. */
@@ -132,8 +137,7 @@ export function splitStatements(
     const skip = skipSpecial(text, i);
     if (skip) {
       if (skip.keep !== " ") line ??= lineAt(i);
-      const quoted = text[i] === SQ || text[i] === "$";
-      current += options.keepQuoted && quoted ? text.slice(i, skip.end) : skip.keep;
+      current += options.keepQuoted ? quotedText(text, i, skip) : skip.keep;
       i = skip.end;
       unterminated ||= skip.unterminated === true;
     } else if (text[i] === ";") {
