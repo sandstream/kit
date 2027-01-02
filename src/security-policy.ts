@@ -1,4 +1,4 @@
-import { readFile, writeFile, access } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 
 export interface AllowlistEntry {
@@ -62,7 +62,6 @@ interface PackageJson {
 export async function readAllowlist(cwd: string = process.cwd()): Promise<Allowlist | null> {
   const path = resolve(cwd, ALLOWLIST_FILE);
   try {
-    await access(path);
     const text = await readFile(path, "utf-8");
     return JSON.parse(text) as Allowlist;
   } catch {
