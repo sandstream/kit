@@ -15,7 +15,7 @@
  *      so a leaked CI env doesn't silently bypass).
  */
 
-import { readFile, writeFile, mkdir, access, realpath } from "node:fs/promises";
+import { readFile, writeFile, mkdir, realpath } from "node:fs/promises";
 import { resolve, dirname, join } from "node:path";
 import { homedir } from "node:os";
 import { readFileSync, writeFileSync, renameSync, rmSync, realpathSync } from "node:fs";
@@ -231,16 +231,20 @@ function canonicalProjectSync(cwd: string): string {
 
 async function readBoundElevation(cwd: string): Promise<VerifiedElevationState | null> {
   const path = resolve(cwd, ELEVATION_FILE);
+  let text: string;
   try {
-    await access(path);
-  } catch {
-    return null; // no marker file → not elevated (the normal, expected case)
+    text = await readFile(path, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null; // no marker file → not elevated
+    console.warn(
+      `[kit] elevation marker unreadable: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    return null;
   }
   // The file exists. Further failure indicates an anomaly (corruption / tampering),
   // not "not elevated". Stay fail-closed (return null) but never SILENTLY: a
   // tampered marker must not look identical to an expired one.
   try {
-    const text = await readFile(path, "utf-8");
     const parsed = JSON.parse(text) as Partial<BoundElevationState> & { sig?: string };
     if (parsed.projectDirectory !== (await realpath(cwd))) {
       console.warn(

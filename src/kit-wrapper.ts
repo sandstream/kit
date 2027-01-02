@@ -460,9 +460,11 @@ function ensureCmdShim(home: string, spec: WrapperSpec): void {
   if (process.platform !== "win32") return;
   const cmdPath = kitCmdWrapperPath(home);
   const desired = generateKitCmdWrapper(spec);
-  if (existsSync(cmdPath)) {
+  try {
     const current = readFileSync(cmdPath, "utf-8");
     if (!current.includes(WRAPPER_MARKER) || current === desired) return;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
   }
   mkdirSync(dirname(cmdPath), { recursive: true });
   writeFileSync(cmdPath, desired, "utf-8");
