@@ -8,6 +8,7 @@ import { mkdtemp, rm, writeFile, readFile, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { GITIGNORE_CONTENT, runCli } from "./cli-run.test-support.js";
+import { useTempHome } from "./temp-home.test-support.js";
 
 // ---------------------------------------------------------------------------
 // kit init — auto-generate .kit.toml
@@ -15,13 +16,16 @@ import { GITIGNORE_CONTENT, runCli } from "./cli-run.test-support.js";
 
 // One fixture directory for the whole file; each test makes its own project inside it.
 let tempDir: string;
+let restoreHome: () => void;
 
 before(async () => {
+  restoreHome = useTempHome(); // `kit init` goes on to setup, which writes `~/.kit/bin/kit`
   tempDir = await mkdtemp(join(tmpdir(), "kit-integ-init-"));
   await writeFile(join(tempDir, ".gitignore"), GITIGNORE_CONTENT, "utf-8");
 });
 
 after(async () => {
+  restoreHome();
   await rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
