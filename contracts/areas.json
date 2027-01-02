@@ -113,6 +113,7 @@
         "src/check-supabase-otp.ts",
         "src/check-apk-fetch.ts",
         "src/check-apk-floors.ts",
+        "src/check-frozen-base-image.ts",
         "src/check-apk-sources.ts",
         "src/check-browser-scripts.ts",
         "src/check-client-exposure.ts",
