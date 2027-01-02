@@ -261,8 +261,10 @@ export function commandExternalAnchor(command: string): ExternalTimestampAnchor 
           },
           statementDigest: input.statement ? digest(input.statement) : undefined,
         });
-      } catch {
-        throw new Error("External anchor command failed.");
+      } catch (error) {
+        // The transport rejects with its own fixed sentences, never with what the command wrote.
+        const reason = error instanceof Error ? error.message : "unknown reason";
+        throw new Error(`External anchor command failed: ${reason}.`, { cause: error });
       }
       let value: unknown;
       try {

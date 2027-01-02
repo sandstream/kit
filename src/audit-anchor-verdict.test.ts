@@ -163,9 +163,10 @@ describe("audit anchor - external command transport", () => {
   });
 
   it("commandExternalAnchor parses a JSON receipt and passes the tip via env", async () => {
-    // The command echoes a receipt that embeds the tip it received → proves wiring.
+    // The command echoes a receipt that embeds the tip it received → proves wiring. It reads the
+    // request first: one that exits before kit has written it is refused as a stdin failure.
     const a = commandExternalAnchor(
-      `"${process.execPath}" -e "process.stdout.write(JSON.stringify({token:'tok-'+process.env.KIT_ANCHOR_TIP,authority:'test-tsa'}))"`,
+      `"${process.execPath}" -e "process.stdin.resume();process.stdin.on('end',()=>process.stdout.write(JSON.stringify({token:'tok-'+process.env.KIT_ANCHOR_TIP,authority:'test-tsa'})))"`,
     );
     const r = await a.anchor({ tip: "deadbeef", count: 3, logPath: "/x" });
     assert.equal(r.token, "tok-deadbeef");
@@ -177,6 +178,12 @@ describe("audit anchor - external command transport", () => {
     await assert.rejects(
       commandExternalAnchor("exit 7").anchor({ tip: "a", count: 1, logPath: "/x" }),
       /failed/,
+    );
+    // The refusal says which step failed, and never repeats what the command wrote.
+    const leaky = `"${process.execPath}" -e "process.stdin.resume();process.stdin.on('end',()=>{console.error('made-up-detail');process.exitCode=7})"`;
+    await assert.rejects(
+      commandExternalAnchor(leaky).anchor({ tip: "a", count: 1, logPath: "/x" }),
+      (e: Error) => /nonzero status/.test(e.message) && !e.message.includes("made-up-detail"),
     );
     // A command that exits before it reads the request is refused as a stdin failure on Linux
     // (`echo` loses that race), so these commands consume the request before they answer.
