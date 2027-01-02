@@ -104,7 +104,7 @@ const PIP_VALUE_FLAGS = [
 const UV_GLOBAL_VALUE_FLAGS = new Set(["--directory", "--project", "--cache-dir", "--color"]);
 const GLOBAL_VALUE_FLAGS: Record<string, ReadonlySet<string>> = {
   npm: new Set(["--prefix", "-C", "--loglevel", "--cache", "--workspace", "-w", "--location"]),
-  pnpm: new Set(["-C", "--dir", "--filter", "-F", "--loglevel", "--reporter"]),
+  pnpm: new Set(["-C", "--dir", "--filter", "--filter-prod", "-F", "--loglevel", "--reporter"]),
   yarn: new Set(["--cwd", "--modules-folder", "--cache-folder", "--mutex", "--network-timeout"]),
   bun: new Set(["--cwd"]),
   uv: UV_GLOBAL_VALUE_FLAGS,
@@ -289,6 +289,29 @@ export function hiddenVerb(
   // fetch verb behind it the real command, so it is not safe.
   if (INSTALLER_VERB_RE.test(verbs[1] ?? "")) return null;
   return `global-option:${tokens[0]} ${unknown} ${verbs[1]}`;
+}
+
+/** The npm-family managers whose option arity after the verb was read in their own source. */
+const FOLDED_AFTER_VERB = /^(?:npm|pnpm|yarn)$/;
+/** Runs its first operand as a command: an option behind that operand is the command's own. */
+const COMMAND_RUNNERS = /^(?:dlx|exec|run|x|create|init)$/;
+
+/**
+ * Fold a known option and its value AFTER the verb too, in place: `pnpm install --filter web` names
+ * a workspace, not a package. `bin` is the manager as typed. One that names a version
+ * (`npx npm@6 …`) is left alone: npm 6 has no `--workspace` and would install its "value".
+ * A value that starts with `-` is left alone as well, so what follows it is still judged.
+ */
+export function foldOptionValues(tokens: string[], bin: string): void {
+  if (!FOLDED_AFTER_VERB.test(tokens[0]) || /@[^/]+$/.test(bin)) return;
+  const known = GLOBAL_VALUE_FLAGS[tokens[0]];
+  const ownFlags = COMMAND_RUNNERS.test(tokens[1] ?? "");
+  for (let i = 2; i < tokens.length - 1 && tokens[i] !== "--"; i++) {
+    if (ownFlags && !tokens[i].startsWith("-")) return;
+    if (known.has(tokens[i]) && !tokens[i + 1].startsWith("-")) {
+      tokens.splice(i, 2, `${tokens[i]}=${tokens[i + 1]}`);
+    }
+  }
 }
 
 /** `npm i -g`, `npm install --global`, `yarn global add`: not an install of this directory's manifest. */

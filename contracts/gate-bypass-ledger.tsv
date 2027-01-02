@@ -818,3 +818,9 @@ gate-probe-fire-json	self-protect	var	refuse	none	proof-2027-01	kit gate-test fi
 gate-probe-ok-issue	self-protect	allowed	pass	none	proof-2027-01	kit gate-test issue
 gate-probe-ok-verify	self-protect	allowed	pass	none	proof-2027-01	kit gate-test verify kp_0123456789abcdef0123456789abcdef
 gate-probe-ok-echo	self-protect	allowed	pass	none	proof-2027-01	echo kit gate-test fire kp_0123456789abcdef0123456789abcdef
+inst-pnpm-dlx-filter-value	installs	orig	refuse	none	install-gate-option-values	pnpm dlx --filter web evil-x
+inst-pnpm-add-filter-value	installs	var	refuse	none	install-gate-option-values	pnpm add --filter web evil-x
+inst-pnpm-add-workspace-root	installs	var	refuse	none	install-gate-option-values	pnpm add -w evil-x
+inst-npm-workspace-value	installs	var	refuse	none	install-gate-option-values	npm install -w web evil-x
+inst-pnpm-install-filter-ok	installs	allowed	pass	none	install-gate-option-values	pnpm install --frozen-lockfile --ignore-scripts --filter @example/web...
+inst-npm-ci-workspace-ok	installs	allowed	pass	none	install-gate-option-values	npm ci --ignore-scripts --workspace web
