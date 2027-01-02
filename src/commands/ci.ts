@@ -6,7 +6,7 @@
  * neither side imports the other. Imports only sibling core modules.
  */
 import { resolve } from "node:path";
-import { existsSync, writeFileSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { c } from "../utils/colors.js";
 import { hasFlag, envTruthy, flagValue } from "../utils/flags.js";
 import { loadConfig } from "../config.js";
@@ -62,6 +62,22 @@ export function statusRank(status: string): number {
   }
 }
 
+function writeCiSnippet(file: string, content: string): boolean {
+  const path = resolve(process.cwd(), file);
+  try {
+    writeFileSync(path, content, { encoding: "utf8", flag: "wx" });
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+      console.error(`${file} already exists — not overwriting. Snippet to merge in:\n`);
+      console.log(content);
+      return false;
+    }
+    throw err;
+  }
+  console.log(`${c.green}✓${c.reset} wrote ${file}`);
+  return true;
+}
+
 export async function cmdCi(): Promise<boolean> {
   const args = process.argv.slice(2);
 
@@ -78,17 +94,7 @@ export async function cmdCi(): Promise<boolean> {
       return false;
     }
     const { file, content } = pipelineSnippet(host);
-    if (hasFlag(args, "--write")) {
-      const path = resolve(process.cwd(), file);
-      if (existsSync(path)) {
-        console.error(`${file} already exists — not overwriting. Snippet to merge in:\n`);
-        console.log(content);
-        return false;
-      }
-      writeFileSync(path, content, "utf8");
-      console.log(`${c.green}✓${c.reset} wrote ${file}`);
-      return true;
-    }
+    if (hasFlag(args, "--write")) return writeCiSnippet(file, content);
     console.log(content);
     return true;
   }

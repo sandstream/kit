@@ -10,7 +10,7 @@
  * existing `logAuditEvent` helper). Filters + groups events per key.
  */
 
-import { readFile, access } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import type { AuditEvent } from "./audit.js";
 import { SECRET_WRITE_OPS } from "./secrets-write-record.js";
@@ -50,12 +50,12 @@ export async function readSecretAuditEvents(
   sinceDays = 30,
 ): Promise<AuditEvent[]> {
   const path = resolve(cwd, AUDIT_FILE);
+  let text: string;
   try {
-    await access(path);
+    text = await readFile(path, "utf-8");
   } catch {
     return [];
   }
-  const text = await readFile(path, "utf-8");
   const lines = text.split("\n").filter((l) => l.trim().length > 0);
 
   const cutoff = Date.now() - sinceDays * 24 * 3600 * 1000;
