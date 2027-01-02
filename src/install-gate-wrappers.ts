@@ -35,8 +35,8 @@ const BOOLEAN_FLAGS: Record<string, string> = {
   corepack: "",
   chronic: "e v",
   unbuffer: "p",
-  // RTK's own options were not read; any other option is refused like another wrapper's.
-  rtk: "v verbose",
+  // Read in RTK 0.49.0; any other option is refused like another wrapper's.
+  rtk: "v verbose skip-env",
 };
 
 const POSITIONAL_PREFIX = new Set(["timeout", "chrt", "taskset", "flock"]);
@@ -103,6 +103,26 @@ function wrapperOptionsEnd(
   return i;
 }
 
+/** RTK's subcommands that run the command behind them. Its others name the tool itself (`rtk git`). */
+const RTK_RUNNERS = new Set(["run", "bypass", "proxy", "err", "test", "summary"]);
+
+/**
+ * The command behind `rtk run …`, `rtk err …` and the like. `rtk run --shell bash -c "…"` starts at
+ * the shell, so it reads as `bash -c "…"`. Every other command string is refused, like `env -S`.
+ */
+function rtkCommandStart(tokens: readonly string[], start: number, unverifiable: string[]): number {
+  const verb = tokens[start] ?? "";
+  if (!RTK_RUNNERS.has(verb)) return start;
+  const at = start + 1;
+  const option = (tokens[at] ?? "").split("=", 1)[0]!;
+  if (option === "--") return at + 1;
+  if (verb === "run" && tokens[at] === "--shell" && tokens[at + 2] === "-c") return at + 1;
+  const isString = option === "--shell" || (verb === "run" && /^(-c|--command)/.test(option));
+  if (!isString) return at;
+  unverifiable.push(`wrapper-command:rtk ${verb} ${option.slice(0, 2) === "-c" ? "-c" : option}`);
+  return tokens.length;
+}
+
 export function wrapperCommandStart(
   tokens: readonly string[],
   start: number,
@@ -110,6 +130,7 @@ export function wrapperCommandStart(
   unverifiable: string[],
 ): number {
   const optionsEnd = wrapperOptionsEnd(tokens, start, wrapper, unverifiable);
+  if (wrapper === "rtk") return rtkCommandStart(tokens, optionsEnd, unverifiable);
   const command = Math.min(tokens.length, optionsEnd + Number(POSITIONAL_PREFIX.has(wrapper)));
   // flock also accepts its command option after the lock path.
   return wrapper === "flock" ? wrapperOptionsEnd(tokens, command, wrapper, unverifiable) : command;

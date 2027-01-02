@@ -146,6 +146,34 @@ describe("a known wrapper's install is triaged as the bare install", () => {
   });
 });
 
+describe("RTK's subcommands that run another command", () => {
+  const verdict = (command: string) => decideBashGate(command, {} as never, dir);
+  const RUNNERS = ["run", "run --", "bypass", "proxy", "err", "test", "summary"];
+
+  it("gives the command behind them the bare command's verdict", async () => {
+    for (const command of [TARBALL, SCRIPT]) {
+      const bare = await verdict(command);
+      assert.equal(bare.block, true, command);
+      for (const runner of RUNNERS) {
+        const wrapped = await verdict(`rtk ${runner} ${command}`);
+        assert.equal(wrapped.block, true, `${runner}: ${command}`);
+        assert.equal(wrapped.reason, bare.reason, `${runner}: ${command}`);
+      }
+    }
+    for (const runner of [...RUNNERS, "--skip-env run"]) {
+      assert.equal((await verdict(`rtk ${runner} npm test`)).block, false, runner);
+    }
+  });
+
+  it("refuses a command string it cannot read, and reads the one a shell is named for", async () => {
+    for (const form of ["run -c", "run --command", "err --shell bash", "test --shell=bash"]) {
+      assert.match((await verdict(`rtk ${form} 'npm test'`)).reason ?? "", /wrapper-command:rtk/);
+    }
+    assert.equal((await verdict("rtk run --shell bash -c 'npm test'")).block, false);
+    assert.equal((await verdict(`rtk run --shell bash -c '${SCRIPT}'`)).block, true);
+  });
+});
+
 describe("unknownWrapperWarnings", () => {
   const WARNS: [command: string, wrapper: string, install: string][] = [
     ["wrapit npm install fixture-pkg", "wrapit", "npm install fixture-pkg"],
