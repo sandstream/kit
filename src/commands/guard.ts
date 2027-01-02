@@ -92,7 +92,12 @@ function installGuard(): boolean {
     );
   }
   for (const rc of guardRcFiles()) {
-    const current = existsSync(rc) ? readFileSync(rc, "utf-8") : "";
+    let current = "";
+    try {
+      current = readFileSync(rc, "utf-8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
     writeFileSync(rc, upsertRcBlock(current, rcBlock(dir)), { mode: 0o600 });
     console.log(`${c.green}✓${c.reset} PATH block in ${rc}`);
   }
@@ -118,8 +123,13 @@ function uninstallGuard(): boolean {
     }
   }
   for (const rc of guardRcFiles()) {
-    if (!existsSync(rc)) continue;
-    const current = readFileSync(rc, "utf-8");
+    let current: string;
+    try {
+      current = readFileSync(rc, "utf-8");
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw err;
+    }
     const stripped = stripRcBlock(current);
     if (stripped !== current) {
       writeFileSync(rc, stripped, { mode: 0o600 });

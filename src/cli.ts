@@ -260,11 +260,9 @@ function cmdHelp(args: readonly string[] = []): boolean {
 async function showSkippedCommitBanner(): Promise<void> {
   if (process.env.KIT_HIDE_HOOK_SKIP_BANNER === "1") return;
   try {
-    const { readFile, stat } = await import("node:fs/promises");
+    const { readFile } = await import("node:fs/promises");
     const { resolve } = await import("node:path");
     const logPath = resolve(process.cwd(), SKIPPED_COMMITS_LOG);
-    const info = await stat(logPath).catch(() => null);
-    if (!info) return;
     const content = await readFile(logPath, "utf-8");
     const { parseSkippedCommits, partitionSkippedCommits, gitReachabilityProbe } =
       await import("./skipped-commits.js");
