@@ -13,16 +13,20 @@ function stateOf(/** @type {string} */ path) {
 }
 
 /**
- * Remember the wrapper in `home`. The returned function gives a message when it has changed since.
+ * Remember the wrapper in `home`. The returned function takes the run's exit code and gives the one
+ * to end with: a run that changed the wrapper never ends with 0, and says which file it changed.
  * @param {string} [home]
- * @returns {() => string | null}
+ * @returns {(status: number) => number}
  */
 export function watchHomeWrapper(home = homedir()) {
   const path = join(home, ".kit", "bin", "kit");
   const before = stateOf(path);
-  return () =>
-    stateOf(path) === before
-      ? null
-      : `[kit] ${path} in the real home folder changed while the tests ran. Give the test that writes it its own home ` +
-        "(useTempHome in src/temp-home.test-support.ts).";
+  return (status) => {
+    if (stateOf(path) === before) return status;
+    console.error(
+      `[kit] ${path} in the real home folder changed while the tests ran. Give the test that ` +
+        "writes it its own home (useTempHome in src/temp-home.test-support.ts).",
+    );
+    return status || 1;
+  };
 }

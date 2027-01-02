@@ -180,7 +180,7 @@ const TEST_CONCURRENCY = positiveIntEnv(
 const stdoutReporter = process.stdout.isTTY ? "spec" : "tap";
 // Audit commands can read existing seals when automatic updates are disabled.
 const anchorDir = mkdtempSync(join(tmpdir(), "kit-test-anchors-"));
-const homeChanged = watchHomeWrapper();
+const exitCodeFor = watchHomeWrapper();
 let result;
 try {
   result = spawnSync(
@@ -212,6 +212,4 @@ if (result.status !== 0) {
     // The TAP log is a convenience; the exit status below is what counts.
   }
 }
-const homeProblem = homeChanged();
-if (homeProblem) console.error(homeProblem);
-process.exit(homeProblem ? result.status || 1 : (result.status ?? 1));
+process.exit(exitCodeFor(result.status ?? 1));
