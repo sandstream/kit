@@ -40,6 +40,7 @@ import {
 } from "./skill-sources.js";
 import {
   binBase,
+  foldOptionValues,
   hiddenVerb,
   isDirectoryValueFlag,
   isGlobalInstall,
@@ -1103,6 +1104,7 @@ function scanOwnSegment(segment: string, probe: InstallProbe): string[] | null {
     probe.unverifiable.push(hidden);
     return tokens;
   }
+  foldOptionValues(tokens, raw[start]!);
   const pos = compactPositionals(tokens);
   if (pos.length === 0) return tokens;
 
