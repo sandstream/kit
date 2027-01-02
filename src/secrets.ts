@@ -61,7 +61,6 @@ function interpolateTemplate(template: string, resolved: Map<string, string>): s
 
 async function loadTemplate(templatePath: string): Promise<string | null> {
   try {
-    await access(templatePath);
     return await readFile(templatePath, "utf-8");
   } catch {
     return null;

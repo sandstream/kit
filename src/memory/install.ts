@@ -276,12 +276,10 @@ function writeSettings(path: string, s: Settings): void {
   mkdirSync(dirname(path), { recursive: true });
   // Back up an existing file before the first overwrite (mirrors identity.json.*.bak),
   // so even an unexpected clobber is recoverable.
-  if (existsSync(path)) {
-    try {
-      copyFileSync(path, `${path}.bak`);
-    } catch {
-      /* best-effort backup — the merge below is still non-destructive */
-    }
+  try {
+    copyFileSync(path, `${path}.bak`);
+  } catch {
+    /* missing or unreadable — best-effort backup, merge below is still non-destructive */
   }
   writeFileSync(path, JSON.stringify(s, null, 2) + "\n");
 }
@@ -361,7 +359,7 @@ function stampMarker(markerPath: string): void {
   // this call the hooks ARE present (added or alreadyPresent), so stamp it.
   try {
     mkdirSync(dirname(markerPath), { recursive: true });
-    if (!existsSync(markerPath)) writeFileSync(markerPath, new Date().toISOString() + "\n");
+    writeFileSync(markerPath, new Date().toISOString() + "\n", { flag: "wx" });
   } catch {
     /* best-effort: a missing marker only weakens the liveness check, never breaks install */
   }
