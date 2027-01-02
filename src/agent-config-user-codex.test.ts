@@ -1,7 +1,8 @@
 /**
  * `kit agent-config --user` writes kit's gate-bash hook into Codex's user config, which Codex reads
  * in every project, trusted or not. Every test uses its own temporary home and passes the
- * environment in, so the real `~/.codex` and `$CODEX_HOME` are never read or written.
+ * environment in, so the real `~/.codex` and `$CODEX_HOME` are never read or written. HOME points at
+ * the same folder: the hook's command names `~/.kit/bin/kit` when that file exists.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -13,13 +14,16 @@ import { describeUserCodexGate, installUserCodexGate } from "./agent-config-user
 import { codexGateHooks, codexKitHooks } from "./codex-hook-trust.js";
 import { ORCHESTRATION_MCP_MATCHER } from "./orchestration-mcp-tools.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { useTempHome } from "./temp-home.test-support.js";
 
 function withHome(fn: (home: string) => Promise<void>): () => Promise<void> {
   return async () => {
     const home = mkdtempSync(join(tmpdir(), "kit-agent-user-codex-"));
+    const restoreHome = useTempHome(home);
     try {
       await fn(home);
     } finally {
+      restoreHome();
       rmTemp(home);
     }
   };

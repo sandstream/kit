@@ -14,6 +14,7 @@ import {
 import { removeAgentConfig } from "./agent-config-remove.js";
 import { installSessionStartCheck } from "./session-start-gate.js";
 import { rmTemp } from "./temp-cleanup.test-support.js";
+import { useTempHome } from "./temp-home.test-support.js";
 
 const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
 const own = { type: "command", command: "./lint.sh" };
@@ -44,6 +45,7 @@ const PROJECT: Record<string, string> = {
 function project(t: { after(fn: () => void): void }, files: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "kit-remove-"));
   t.after(() => rmTemp(dir));
+  t.after(useTempHome()); // the install writes `~/.kit/bin/kit`
   execFileSync("git", ["init", "-q"], { cwd: dir });
   for (const [file, body] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, file)), { recursive: true });

@@ -7,6 +7,7 @@ import { readdirSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } 
 import { basename, join } from "node:path";
 import { availableParallelism, tmpdir } from "node:os";
 import { classifyTap, describeFailureKinds, failureReasons } from "./test-failure-kinds.mjs";
+import { watchHomeWrapper } from "./test-home-guard.mjs";
 import { parseShard, selectShard, weightFrom } from "./test-shard.mjs";
 
 function stripLocalAgentEnv(target) {
@@ -179,6 +180,7 @@ const TEST_CONCURRENCY = positiveIntEnv(
 const stdoutReporter = process.stdout.isTTY ? "spec" : "tap";
 // Audit commands can read existing seals when automatic updates are disabled.
 const anchorDir = mkdtempSync(join(tmpdir(), "kit-test-anchors-"));
+const homeChanged = watchHomeWrapper();
 let result;
 try {
   result = spawnSync(
@@ -210,4 +212,6 @@ if (result.status !== 0) {
     // The TAP log is a convenience; the exit status below is what counts.
   }
 }
-process.exit(result.status ?? 1);
+const homeProblem = homeChanged();
+if (homeProblem) console.error(homeProblem);
+process.exit(homeProblem ? result.status || 1 : (result.status ?? 1));
